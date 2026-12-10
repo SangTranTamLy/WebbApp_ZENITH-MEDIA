@@ -1,3 +1,4 @@
+import { CoverEditor } from "./CoverEditor";
 import { blankText } from "../lib/format";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -151,6 +152,12 @@ export function ProductEditor({
           value={draft.description}
           onChange={(v) => set("description", v)}
         />
+        <CoverEditor
+          draft={draft}
+          data={data}
+          onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+          reload={reload}
+        />
         <BilingualField
           label={t("Hướng dẫn sử dụng", "Instructions")}
           multiline
@@ -162,7 +169,13 @@ export function ProductEditor({
             {t("Ảnh bìa (URL công khai)", "Cover (public URL)")}
             <input
               value={draft.cover}
-              onChange={(e) => set("cover", e.target.value)}
+              onChange={(e) =>
+                setDraft((d) => ({
+                  ...d,
+                  cover: e.target.value,
+                  coverArt: undefined,
+                }))
+              }
               placeholder="https://…"
             />
           </label>

@@ -1,11 +1,5 @@
-import { useState, type ReactNode } from "react";
-import {
-  Link,
-  Navigate,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from "react-router-dom";
+import { useState } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowRight, LogOut } from "lucide-react";
 import { useShop } from "../lib/context";
 import { isDemo, supabase } from "../lib/supabase";
@@ -13,36 +7,6 @@ import { errorMessage, post, put, setAccessToken } from "../lib/api";
 import { ErrorState, Loading, PageHead } from "../components/Primitives";
 import { AccountNav } from "../components/Layout";
 
-export function RequireAuth({
-  children,
-  admin = false,
-}: {
-  children: ReactNode;
-  admin?: boolean;
-}) {
-  const { me, ready, t } = useShop();
-  const location = useLocation();
-  if (!ready) return <Loading />;
-  if (!me)
-    return (
-      <Navigate
-        replace
-        to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
-      />
-    );
-  if (admin && !me.actor.admin)
-    return (
-      <div className="container">
-        <ErrorState
-          message={t(
-            "Bạn không có quyền quản trị.",
-            "You do not have admin access.",
-          )}
-        />
-      </div>
-    );
-  return children;
-}
 export function AuthPage() {
   const { t, locale, loginDemo, refreshMe } = useShop();
   const [params] = useSearchParams();
@@ -90,7 +54,7 @@ export function AuthPage() {
           password,
           options: {
             data: { display_name: name },
-            emailRedirectTo: `${location.origin}/auth/callback`,
+            emailRedirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
           },
         });
         if (error) throw error;
@@ -294,7 +258,14 @@ export function AuthCallback() {
   if (!me) return <Navigate to="/login" replace />;
   return (
     <Navigate
-      to={params.get("recovery") === "true" ? "/account/reset" : "/library"}
+      to={
+        params.get("recovery") === "true"
+          ? "/account/reset"
+          : params.get("next")?.startsWith("/") &&
+              !params.get("next")?.startsWith("//")
+            ? params.get("next")!
+            : "/library"
+      }
       replace
     />
   );

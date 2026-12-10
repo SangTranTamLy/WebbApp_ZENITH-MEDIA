@@ -1,13 +1,13 @@
 import "dotenv/config";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import type { PreviewJob } from "@zenith/shared";
 import { validateZip } from "./zip.js";
-import { detectType, renderPreview, sha256 } from "./process.js";
+import { detectType, renderPoster, renderPreview, sha256 } from "./process.js";
 
 const api = process.env.SHOP_API_URL ?? "http://127.0.0.1:4000";
 const secret = process.env.SHOP_WORKER_SECRET ?? "";
@@ -48,6 +48,7 @@ while (!stopping) {
       file: { size: number; type: string };
       sourceUrl: string;
       uploadUrl: string | null;
+      artworkUploads?: { width: number; url: string }[];
     } | null>("/claim");
     if (!work) {
       await request("/dispatch");
@@ -97,10 +98,32 @@ while (!stopping) {
         if (!uploaded.ok)
           throw new Error(`Preview upload failed (${uploaded.status})`);
       }
+      let renditionHeights: number[] | undefined;
+      if (work.job.type === "artwork") {
+        renditionHeights = [];
+        for (const rendition of work.artworkUploads ?? []) {
+          if (leaseLost) throw new Error("Lease lost");
+          const { output, height } = await renderPoster(
+            input,
+            directory,
+            rendition.width,
+            work.job.start,
+          );
+          const uploaded = await fetch(rendition.url, {
+            method: "PUT",
+            headers: { "Content-Type": "image/webp" },
+            body: await readFile(output),
+            signal: AbortSignal.timeout(120000),
+          });
+          if (!uploaded.ok) throw new Error("Poster upload failed");
+          renditionHeights.push(height);
+        }
+      }
       if (leaseLost) throw new Error("Lease lost");
       await request(`/jobs/${work.job.id}/complete`, {
         token: work.job.leaseToken,
         sha256: hash,
+        renditionHeights,
         zip,
         detectedType: await detectType(input),
       });

@@ -1,4 +1,18 @@
 import express from "express";
+import {
+  activityInput,
+  recordActivity,
+  workspace,
+  workspaceInput,
+} from "./services/workspace.js";
+import { shareMeta, sitemap } from "./services/sharing.js";
+import { sql } from "drizzle-orm";
+import {
+  catalogPage,
+  catalogFilters,
+  catalogFacets,
+  relatedIds,
+} from "./db/catalog-reader.js";
 import { categoryIsVisible } from "./domain/categories.js";
 import cors from "cors";
 import helmet from "helmet";
@@ -87,6 +101,33 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
       legacyHeaders: false,
     }),
   );
+  app.post("/api/activity", async (req, res) => {
+    await recordActivity(repo, activityInput.parse(req.body));
+    res.status(204).end();
+  });
+  app.get("/api/sharing", async (req, res) => {
+    const path = z
+      .string()
+      .max(2048)
+      .regex(/^\/(shop|products\/.*)$/)
+      .parse(req.query.path);
+    const meta = await shareMeta(repo, config.origin, path);
+    res.status(meta.status).json(meta);
+  });
+  app.get("/api/sitemap.xml", async (req, res) =>
+    res.type("application/xml").send(
+      await sitemap(
+        repo,
+        config.origin,
+        z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(99999)
+          .parse(req.query.page ?? 0),
+      ),
+    ),
+  );
   app.get("/api/health", async (_req, res) => {
     await repo.get("settings", "store");
     res.json({ ok: true, mode: config.demo ? "demo" : "production" });
@@ -100,123 +141,132 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
         .sort((a, b) => a.position - b.position),
     });
   });
-  app.get("/api/storefront", async (_req, res) => {
-    const settings = await repo.get("settings", "store");
-    const catalog = (await publicCatalog(repo)).filter(
-      (p) => p.status === "active",
-    );
-    const featuredIds = [...catalog]
-      .sort((a, b) => b.priority - a.priority)
-      .slice(0, 6)
-      .map((p) => p.id);
-    const latestIds = [...catalog]
-      .sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""))
-      .slice(0, 3)
-      .map((p) => p.id);
-    const heroProductId =
-      catalog.find((p) => p.id === settings?.heroProductId)?.id ?? null;
-    const bundleId =
-      [...catalog]
-        .filter((p) => p.kind === "bundle")
-        .sort((a, b) => b.priority - a.priority)[0]?.id ?? null;
-    const ids = new Set([
-      ...featuredIds,
-      ...latestIds,
-      heroProductId,
-      bundleId,
+  app.get("/api/storefront", async (req, res) => {
+    const [settings, categories] = await Promise.all([
+      repo.get("settings", "store"),
+      repo.list("categories"),
     ]);
+    const filters = catalogFilters.parse({});
+    const [featured, latest, bundles] = await Promise.all([
+      catalogPage(repo, categories, { ...filters, limit: 6 }),
+      catalogPage(repo, categories, { ...filters, sort: "newest", limit: 3 }),
+      catalogPage(repo, categories, { ...filters, limit: 1 }, "bundle"),
+    ]);
+    const ids = [
+      ...new Set([
+        ...featured.ids,
+        ...latest.ids,
+        ...bundles.ids,
+        ...(settings?.heroProductId ? [settings.heroProductId] : []),
+      ]),
+    ];
+    const cards = req.query.view === "cards";
+    const products = (
+      await publicCatalog(repo, {
+        cards,
+        productIds: ids,
+        categories,
+        heroMediaId: settings?.heroMediaId,
+      })
+    ).filter((p) => p.status === "active");
     res.json({
-      settings,
-      products: catalog.filter((p) => ids.has(p.id)),
-      featuredIds,
-      latestIds,
-      heroProductId,
-      bundleId,
+      ...(cards
+        ? { heroMediaId: settings?.heroMediaId ?? null }
+        : { settings }),
+      products,
+      featuredIds: featured.ids,
+      latestIds: latest.ids,
+      heroProductId:
+        products.find((p) => p.id === settings?.heroProductId)?.id ?? null,
+      bundleId: bundles.ids[0] ?? null,
     });
   });
   app.get("/api/hero", async (_req, res) => {
     const settings = await repo.get("settings", "store");
-    res.json({
-      product:
-        (await publicCatalog(repo)).find(
-          (p) => p.id === settings?.heroProductId && p.status === "active",
-        ) ?? null,
+    const [product] = await publicCatalog(repo, {
+      cards: false,
+      productIds: settings?.heroProductId ? [settings.heroProductId] : [],
     });
+    res.json({ product: product?.status === "active" ? product : null });
   });
+  app.get("/api/catalog/facets", async (_req, res) =>
+    res.json(await catalogFacets(repo, await repo.list("categories"))),
+  );
   app.get("/api/catalog", async (req, res) => {
-    let products = (await publicCatalog(repo)).filter(
-      (p) => p.status === "active",
-    );
-    const search = String(req.query.q ?? "").toLocaleLowerCase();
-    const category = String(req.query.category ?? "");
+    const filters = catalogFilters.parse(req.query);
     const categories = await repo.list("categories");
-    const ids = [
-      category,
-      ...categories.filter((c) => c.parentId === category).map((c) => c.id),
-    ];
-    products = products.filter(
-      (p) =>
-        (!category || ids.includes(p.categoryId)) &&
-        (!search ||
-          `${p.title.vi} ${p.title.en} ${p.tags.join(" ")}`
-            .toLocaleLowerCase()
-            .includes(search)),
+    const countOnly = req.query.view === "count";
+    const page = await catalogPage(
+      repo,
+      categories,
+      filters,
+      undefined,
+      countOnly,
     );
-    const price = (p: (typeof products)[number]) =>
-      Math.min(...p.offers.map((o) => o.priceVnd));
-    const sort = String(req.query.sort ?? "featured");
-    products.sort((a, b) =>
-      sort === "price-asc"
-        ? price(a) - price(b)
-        : sort === "price-desc"
-          ? price(b) - price(a)
-          : sort === "newest"
-            ? (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "")
-            : b.priority - a.priority,
-    );
-    const offset = z.coerce
-      .number()
-      .int()
-      .min(0)
-      .max(100000)
-      .parse(req.query.offset ?? 0);
-    const limit = z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(48)
-      .parse(req.query.limit ?? 12);
+    if (countOnly) {
+      res.json({ total: page.total });
+      return;
+    }
+    const cards = req.query.view === "cards";
+    const products = await publicCatalog(repo, {
+      cards,
+      productIds: page.ids,
+      categories,
+    });
+    if (
+      cards &&
+      (filters.quality ||
+        filters.min !== undefined ||
+        filters.max !== undefined)
+    ) {
+      for (const product of products) {
+        product.offers = product.offers.filter(
+          (o) =>
+            (!filters.quality || o.quality === filters.quality) &&
+            o.priceVnd >= (filters.min ?? 0) &&
+            o.priceVnd <= (filters.max ?? Infinity),
+        );
+        product.matchedOfferId = [...product.offers].sort(
+          (a, b) => a.priceVnd - b.priceVnd,
+        )[0]?.id;
+      }
+    }
     res.json({
-      products: products.slice(offset, offset + limit),
-      total: products.length,
-      categories: categories
-        .filter((c) => categoryIsVisible(c.id, categories))
-        .sort((a, b) => a.position - b.position),
-      settings: await repo.get("settings", "store"),
+      products,
+      total: page.total,
+      ...(!cards && {
+        categories: categories
+          .filter((c) => categoryIsVisible(c.id, categories))
+          .sort((a, b) => a.position - b.position),
+        settings: await repo.get("settings", "store"),
+      }),
     });
   });
   app.get("/api/products/:slug", async (req, res) => {
-    const products = await publicCatalog(repo);
-    const product = products.find((p) => p.slug === req.params.slug);
+    const [categories, rows] = await Promise.all([
+      repo.list("categories"),
+      repo.read<{ id: string }>(
+        sql`select id from shop.products where payload->'published'->>'slug'=${req.params.slug} limit 1`,
+      ),
+    ]);
+    const [product] = await publicCatalog(repo, {
+      cards: false,
+      productIds: rows.map((r) => r.id),
+      categories,
+    });
     requireCondition(product, "NOT_FOUND", "Không tìm thấy sản phẩm.", 404);
-    const related = products
-      .filter((p) => p.id !== product.id && p.status === "active")
-      .sort((a, b) => {
-        const rank = (id: string) => {
-          const index = product.relatedIds.indexOf(id);
-          return index < 0 ? product.relatedIds.length : index;
-        };
-        const tags = (p: typeof product) =>
-          p.tags.filter((tag) => product.tags.includes(tag)).length;
-        return (
-          rank(a.id) - rank(b.id) ||
-          Number(b.categoryId === product.categoryId) -
-            Number(a.categoryId === product.categoryId) ||
-          tags(b) - tags(a) ||
-          b.priority - a.priority
-        );
-      });
-    res.json({ product, related: related.slice(0, 4) });
+    const ids =
+      req.query.related === "none"
+        ? []
+        : await relatedIds(repo, categories, product.id, product);
+    const related = ids.length
+      ? await publicCatalog(repo, {
+          cards: req.query.related === "cards",
+          productIds: ids,
+          categories,
+        })
+      : [];
+    res.json({ product, related });
   });
   const worker = express.Router();
   worker.use((req, _res, next) => {
@@ -257,6 +307,10 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
         sha256: z.string().regex(/^[a-f0-9]{64}$/),
         error: z.string().max(500).optional(),
         detectedType: z.string().optional(),
+        renditionHeights: z
+          .array(z.number().int().min(1).max(16384))
+          .length(4)
+          .optional(),
         zip: z
           .object({
             status: z.enum(["pending", "valid", "invalid"]),
@@ -330,6 +384,43 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
       ),
     ),
   );
+  app.get("/api/cart", async (_req, res) =>
+    res.json(
+      (await repo.get("carts", who(res).id)) ?? {
+        id: who(res).id,
+        offerIds: [],
+        updatedAt: "",
+      },
+    ),
+  );
+  app.patch("/api/cart", async (req, res) => {
+    const { add, remove } = z
+      .object({
+        add: z.array(idSchema).max(30).default([]),
+        remove: z.array(idSchema).max(30).default([]),
+      })
+      .parse(req.body);
+    res.json(
+      await repo.transaction(async (tx) => {
+        const id = who(res).id;
+        const cart = await tx.get("carts", id);
+        const offerIds = [
+          ...new Set([
+            ...(cart?.offerIds ?? []).filter(
+              (value) => !remove.includes(value),
+            ),
+            ...add,
+          ]),
+        ];
+        requireCondition(
+          offerIds.length <= 30,
+          "CART_LIMIT",
+          "Giỏ hàng tối đa 30 lựa chọn.",
+        );
+        return tx.put("carts", { id, offerIds, updatedAt: nowIso() });
+      }),
+    );
+  });
   app.put("/api/cart", async (req, res) => {
     const offerIds = z.array(idSchema).max(30).parse(req.body.offerIds);
     res.json(
@@ -342,9 +433,31 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
       ),
     );
   });
-  app.get("/api/cart/details", async (_req, res) =>
-    res.json({ products: await publicCatalog(repo) }),
-  );
+  app.get("/api/cart/details", async (req, res) => {
+    if (req.query.offers === undefined) {
+      res.json({ products: await publicCatalog(repo) });
+      return;
+    }
+    const ids = z
+      .array(idSchema)
+      .max(30)
+      .parse(String(req.query.offers).split(",").filter(Boolean));
+    const offers = await repo.byIds("offers", ids);
+    const products = await publicCatalog(repo, {
+      cards: false,
+      productIds: [...new Set(offers.map((o) => o.productId))],
+    });
+    res.json({ products: products.filter((p) => p.status === "active") });
+  });
+  app.get("/api/wishlist/details", async (_req, res) => {
+    const wishlist = await repo.get("wishlists", who(res).id);
+    res.json({
+      products: await publicCatalog(repo, {
+        cards: true,
+        productIds: wishlist?.productIds ?? [],
+      }),
+    });
+  });
   app.put("/api/wishlist", async (req, res) =>
     res.json(
       await repo.transaction((tx) =>
@@ -404,15 +517,15 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
     const ids = new Set(entitlements.flatMap((e) => e.line.fileIds));
     res.json({
       entitlements,
-      files: (await repo.list("files"))
-        .filter((f) => ids.has(f.id))
-        .map(({ id, name, size, type, status }) => ({
+      files: (await repo.byIds("files", [...ids])).map(
+        ({ id, name, size, type, status }) => ({
           id,
           name,
           size,
           type,
           status,
-        })),
+        }),
+      ),
       downloads: await repo.list("downloads", "userId", who(res).id),
     });
   });
@@ -426,7 +539,13 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
     }),
     async (req, res) =>
       res.json(
-        await downloadFile(repo, storage, who(res), String(req.params.id)),
+        await downloadFile(
+          repo,
+          storage,
+          who(res),
+          String(req.params.id),
+          idSchema.optional().parse(req.body?.entitlementId),
+        ),
       ),
   );
   app.get("/api/downloads", async (_req, res) =>
@@ -584,6 +703,9 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
   );
   const admin = express.Router();
   admin.use(adminOnly);
+  admin.get("/workspace", async (req, res) =>
+    res.json(await workspace(repo, workspaceInput.parse(req.query))),
+  );
   admin.get("/overview", async (_req, res) => {
     const [orders, products, jobs, files, tickets, outbox, accounts] =
       await Promise.all([
@@ -736,7 +858,7 @@ export function createApp(repo: Repository, config: Config, storage: Storage) {
     const data = z
       .object({
         fileId: idSchema,
-        type: z.enum(["preview", "zip", "verify"]),
+        type: z.enum(["preview", "zip", "verify", "artwork"]),
         start: z.number().min(0).max(86400).default(0),
         duration: z.number().min(1).max(120).default(10),
       })

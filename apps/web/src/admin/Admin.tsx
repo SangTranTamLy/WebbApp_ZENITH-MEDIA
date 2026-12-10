@@ -1,4 +1,11 @@
-import { Link, NavLink, useParams } from "react-router-dom";
+import { useEffect } from "react";
+import {
+  Link,
+  NavLink,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   BarChart3,
   Box,
@@ -26,6 +33,7 @@ import {
   Status,
 } from "../components/Primitives";
 import type { AdminData } from "./types";
+import { Overview } from "./Overview";
 import { ProductEditor } from "./ProductEditor";
 import {
   CategoriesAdmin,
@@ -39,8 +47,20 @@ import {
 export default function Admin() {
   const { section = "overview", id } = useParams();
   const { t, locale, money, toast } = useShop();
-  const { data, error, loading, reload } =
-    useResource<AdminData>("/admin/overview");
+  const [params, setParams] = useSearchParams();
+  const query = new URLSearchParams(params);
+  query.set("section", section);
+  if (id) query.set("id", id);
+  const { data, error, loading, reload } = useResource<AdminData>(
+    "/admin/workspace?" + query,
+  );
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (data && hash)
+      document
+        .getElementById(hash.slice(1))
+        ?.scrollIntoView({ block: "center" });
+  }, [hash, data]);
   const menu = [
     ["overview", t("Tổng quan", "Overview"), BarChart3],
     ["products", t("Sản phẩm", "Products"), Box],
@@ -108,86 +128,7 @@ export default function Admin() {
             </Link>
           )}
         </PageHead>
-        {section === "overview" && (
-          <>
-            <div className="metric-grid">
-              {[
-                [
-                  t("Doanh thu đã xác nhận", "Confirmed revenue"),
-                  money(
-                    data.orders
-                      .filter((o) => o.status === "paid")
-                      .reduce((s, o) => s + o.totalVnd, 0),
-                  ),
-                ],
-                [
-                  t("Chờ xác nhận", "Awaiting confirmation"),
-                  data.orders.filter((o) => o.status === "reported").length,
-                ],
-                [
-                  t("Sản phẩm đang bán", "Published products"),
-                  data.products.filter((p) => p.status === "active").length,
-                ],
-                [
-                  t("Ticket đang mở", "Open tickets"),
-                  data.tickets.filter((t) => t.status === "open").length,
-                ],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <span>{label}</span>
-                  <strong>{value}</strong>
-                </div>
-              ))}
-            </div>
-            <div className="admin-overview-columns">
-              <section className="form-panel">
-                <h2>{t("Cần xử lý", "Needs attention")}</h2>
-                {data.orders
-                  .filter(
-                    (o) => o.status === "reported" || o.status === "support",
-                  )
-                  .map((o) => (
-                    <Link
-                      className="category-row"
-                      key={o.id}
-                      to={`/admin/orders/${o.id}`}
-                    >
-                      <span>{o.id}</span>
-                      <Status value={o.status} />
-                    </Link>
-                  ))}
-                {!data.orders.some((o) =>
-                  ["reported", "support"].includes(o.status),
-                ) && (
-                  <p className="muted">
-                    {t(
-                      "Chưa có đơn chờ đối chiếu.",
-                      "No orders are awaiting review.",
-                    )}
-                  </p>
-                )}
-              </section>
-              <section className="form-panel">
-                <h2>{t("Tình trạng vận hành", "Operations")}</h2>
-                <p>
-                  {data.jobs.filter((j) => j.status === "queued").length}{" "}
-                  {t("tác vụ đang chờ worker", "jobs waiting for the worker")}
-                </p>
-                <p>
-                  {data.files.filter((f) => f.status === "missing").length}{" "}
-                  {t("file cần khôi phục", "files need restoration")}
-                </p>
-                <p>
-                  {data.outbox.filter((o) => o.status === "failed").length}{" "}
-                  {t("thông báo gửi lỗi", "failed notification deliveries")}
-                </p>
-                <Link to="/admin/uploads">
-                  {t("Quản lý file", "Manage files")}
-                </Link>
-              </section>
-            </div>
-          </>
-        )}
+        {section === "overview" && <Overview data={data} />}
         {section === "products" &&
           (id ? (
             product || id === "new" ? (
@@ -349,7 +290,7 @@ export default function Admin() {
               </thead>
               <tbody>
                 {data.outbox.map((o) => (
-                  <tr key={o.id}>
+                  <tr key={o.id} id={"delivery-" + o.id}>
                     <td>
                       {o.title}
                       <small>{o.event}</small>
@@ -408,6 +349,39 @@ export default function Admin() {
             </table>
           </div>
         )}
+        {data.pagination &&
+          data.pagination.total > data.pagination.pageSize && (
+            <nav
+              className="admin-pagination"
+              aria-label={t("Phân trang", "Pagination")}
+            >
+              <button
+                className="button secondary"
+                disabled={data.pagination.page <= 1}
+                onClick={() =>
+                  setParams({ page: String(data.pagination!.page - 1) })
+                }
+              >
+                {t("Trang trước", "Previous")}
+              </button>
+              <span>
+                {data.pagination.page} /{" "}
+                {Math.ceil(data.pagination.total / data.pagination.pageSize)}
+              </span>
+              <button
+                className="button secondary"
+                disabled={
+                  data.pagination.page * data.pagination.pageSize >=
+                  data.pagination.total
+                }
+                onClick={() =>
+                  setParams({ page: String(data.pagination!.page + 1) })
+                }
+              >
+                {t("Trang sau", "Next")}
+              </button>
+            </nav>
+          )}
       </div>
     </div>
   );

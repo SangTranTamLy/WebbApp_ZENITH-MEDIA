@@ -14,16 +14,25 @@ export async function calculateQuote(
   offerIds: string[],
   coupon = "",
 ): Promise<Quote> {
-  const [products, offers, entitlements, coupons, orders, categories] =
+  const selected = await repo.byIds("offers", offerIds);
+  const dependencies = selected.flatMap((o) => [
+    ...o.items.flatMap((i) => (i.offerId ? [i.offerId] : [])),
+    ...o.upgrades.map((u) => u.fromOfferId),
+  ]);
+  const code = coupon.trim().toUpperCase();
+  const coupons = code ? await repo.list("coupons", "code", code) : [];
+  const [products, extraOffers, entitlements, orders, categories] =
     await Promise.all([
-      repo.list("products"),
-      repo.list("offers"),
+      repo.byIds(
+        "products",
+        selected.map((o) => o.productId),
+      ),
+      repo.byIds("offers", dependencies),
       repo.list("entitlements", "userId", actor.id),
-      repo.list("coupons"),
-      repo.list("orders"),
+      coupons[0] ? repo.list("orders", "couponId", coupons[0].id) : [],
       repo.list("categories"),
     ]);
-  return quoteCart({
+  const quote = quoteCart({
     actor,
     offerIds,
     coupon,
@@ -32,12 +41,16 @@ export async function calculateQuote(
         product.published &&
         categoryIsVisible(product.published.categoryId, categories),
     ),
-    offers,
+    offers: [...selected, ...extraOffers],
     entitlements,
     coupons,
     orders,
     now: new Date(),
   });
+  return {
+    ...quote,
+    version: createHash("sha256").update(JSON.stringify(quote)).digest("hex"),
+  };
 }
 export async function createOrder(
   repo: Repository,
@@ -93,6 +106,13 @@ export async function createOrder(
       503,
     );
     const quote = await calculateQuote(tx, actor, input.offerIds, input.coupon);
+    requireCondition(
+      !input.quoteVersion || quote.version === input.quoteVersion,
+      "QUOTE_CHANGED",
+      "Giá hoặc khoản giảm đã thay đổi. Vui lòng kiểm tra và xác nhận lại.",
+      409,
+      { quote },
+    );
     const active = (await tx.list("orders", "userId", actor.id)).filter(
       (o) =>
         ["reported", "support"].includes(o.status) ||
@@ -142,7 +162,13 @@ export async function createOrder(
       notes: [],
     };
     await tx.put("orders", order);
-    await tx.put("carts", { id: actor.id, offerIds: [], updatedAt: time });
+    const cart = await tx.get("carts", actor.id);
+    if (cart)
+      await tx.put("carts", {
+        ...cart,
+        offerIds: cart.offerIds.filter((id) => !input.offerIds.includes(id)),
+        updatedAt: time,
+      });
     if (order.totalVnd === 0)
       return settleOrder(
         tx,
@@ -234,9 +260,13 @@ async function settleOrder(
     "Số tiền hoặc thời hạn không khớp. Cần xác nhận ngoại lệ và ghi chú rõ.",
     409,
   );
-  const used = (await tx.list("payments")).find(
-    (p) => p.bankReference === input.bankReference.trim().toUpperCase(),
-  );
+  const used = (
+    await tx.list(
+      "payments",
+      "bankReference",
+      input.bankReference.trim().toUpperCase(),
+    )
+  )[0];
   requireCondition(
     !used,
     "REFERENCE_USED",

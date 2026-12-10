@@ -254,7 +254,7 @@ export function OrderDetail() {
                   "Payment is confirmed. Open My Library to download your files.",
                 )}
               </p>
-              <Link className="button" to="/library">
+              <Link className="button" to={`/library?order=${order.id}`}>
                 <Download size={18} />
                 {t("Mở Thư viện", "Open My Library")}
               </Link>
@@ -296,6 +296,14 @@ export function OrderDetail() {
               <div>
                 <strong>{localized(line.title, locale)}</strong>
                 <small>{localized(line.label, locale)}</small>
+                {state === "paid" && (
+                  <Link
+                    className="text-link"
+                    to={`/library?offer=${encodeURIComponent(line.offerId)}`}
+                  >
+                    {t("Xem file đã mua", "View purchased files")}
+                  </Link>
+                )}
                 <small>
                   {line.release && `${line.release} / `}
                   {money(line.totalVnd)}

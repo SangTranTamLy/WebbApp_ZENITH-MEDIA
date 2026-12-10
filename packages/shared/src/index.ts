@@ -51,6 +51,23 @@ export const contentSchema = z.object({
   tags: z.array(z.string().max(40)).max(20),
   priority: z.number().int().min(0).max(9999),
   cover: safeUrl,
+  comparison: z.object({ before: safeUrl, after: safeUrl }).optional(),
+  coverArt: z
+    .object({
+      src: safeUrl,
+      focalX: z.number().min(0).max(100).optional(),
+      focalY: z.number().min(0).max(100).optional(),
+      sources: z
+        .array(
+          z.object({
+            url: safeUrl,
+            width: z.number().int().positive(),
+            height: z.number().int().positive(),
+          }),
+        )
+        .max(8),
+    })
+    .optional(),
   media: z.array(mediaSchema).max(30),
   mainPreviewJobId: idSchema.nullable(),
   offerIds: z.array(idSchema).max(100),
@@ -177,6 +194,8 @@ export interface Wishlist {
   productIds: string[];
 }
 export interface OrderLine {
+  instructions?: Localized;
+  components?: Localized[];
   offerId: string;
   productId: string;
   title: Localized;
@@ -195,6 +214,7 @@ export interface OrderLine {
   totalVnd: number;
 }
 export interface Quote {
+  version?: string;
   lines: OrderLine[];
   subtotalVnd: number;
   upgradeDiscountVnd: number;
@@ -273,9 +293,14 @@ export interface TicketMessage {
   fileIds: string[];
   createdAt: string;
 }
+export const posterWidths = [160, 480, 800, 1280] as const;
 export interface PreviewJob {
+  startedAt?: string;
+  lastHeartbeatAt?: string;
+  finishedAt?: string | null;
   id: string;
-  type: "preview" | "zip" | "verify";
+  type: "preview" | "zip" | "verify" | "artwork";
+  artwork?: ProductContent["coverArt"];
   fileId: string;
   status: "queued" | "processing" | "done" | "failed";
   start: number;
@@ -372,9 +397,35 @@ export interface PublicOffer extends Offer {
     preview: Media | null;
   }[];
 }
+/** Public fields used to browse and compare assets before opening a product. */
+export interface CatalogCard extends Pick<
+  PublicProduct,
+  | "id"
+  | "slug"
+  | "title"
+  | "kind"
+  | "categoryId"
+  | "tags"
+  | "cover"
+  | "coverArt"
+  | "media"
+  | "priority"
+  | "status"
+  | "publishedAt"
+> {
+  matchedOfferId?: string;
+  offers: (Pick<Offer, "productId" | "quality" | "release" | "priceVnd"> & {
+    id?: string;
+    components: { title: Localized }[];
+  })[];
+}
 export const checkoutSchema = z.object({
   offerIds: z.array(idSchema).min(1).max(30),
   coupon: z.string().max(32).default(""),
+  quoteVersion: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   acceptedTerms: z.literal(true),
   termsVersion: z.string().min(1).max(40),
   idempotencyKey: z.string().uuid(),

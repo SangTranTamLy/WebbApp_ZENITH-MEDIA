@@ -10,6 +10,7 @@ import type {
   Settings,
 } from "@zenith/shared/browser";
 export interface CartItem {
+  kind?: PublicProduct["kind"];
   offerId: string;
   productId: string;
   slug: string;
@@ -46,9 +47,12 @@ export interface ShopContext {
   cart: CartItem[];
   cartOpen: boolean;
   setCartOpen: (open: boolean) => void;
-  addCart: (p: PublicProduct, o: PublicOffer, buyNow?: boolean) => void;
+  addCart: (p: PublicProduct, o: PublicOffer) => void;
   removeCart: (id: string) => void;
-  clearCart: () => void;
+  consumeCart: (ids: string[]) => void;
+  flushCart: () => Promise<void>;
+  retryCart: () => Promise<void>;
+  cartSyncError: boolean;
   toggleWishlist: (id: string) => Promise<void>;
   toast: (message: string) => void;
   notice: string;

@@ -140,6 +140,10 @@ export function quoteCart(input: {
       release: offer.release,
       quality: offer.quality,
       changelog: offer.changelog,
+      instructions: content.instructions,
+      ...(offer.items.length
+        ? { components: offer.items.map((i) => i.title) }
+        : {}),
       fileIds: filesFor(offer, offers),
       rights: rightsFor(offer, offers),
       priceVnd: offer.priceVnd,

@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   ownershipKey,
   type Category,
   type Locale,
-  type PublicProduct,
   type Settings,
 } from "@zenith/shared/browser";
-import { Context, type CartItem, type Me, type ShopContext } from "./context";
+import { Context, type Me, type ShopContext } from "./context";
 import { api, errorMessage, put, setAccessToken } from "./api";
+import { cartItem, useCart } from "./useCart";
 import { isDemo, supabase } from "./supabase";
 
 function saved<T>(key: string, fallback: T): T {
@@ -27,47 +34,51 @@ export function Provider({ children }: { children: ReactNode }) {
   const [currency, setCurrency] = useState<"VND" | "USD">(() =>
     saved("zenith-currency", "VND"),
   );
-  const [cart, setCart] = useState<CartItem[]>(() => saved("zenith-cart", []));
+  const basket = useCart();
+  const connectCart = basket.connect;
   const [cartOpen, setCartOpen] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const [ready, setReady] = useState(!isDemo && !supabase);
   const [notice, setNotice] = useState("");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [catalogError, setCatalogError] = useState("");
+  const [configError, setConfigError] = useState<unknown>(null);
+  const configRequest = useRef<AbortController | null>(null);
+  const priceFormat = useMemo(
+    () =>
+      new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {
+        style: "currency",
+        currency,
+        maximumFractionDigits: currency === "VND" ? 0 : 2,
+      }),
+    [locale, currency],
+  );
   const toast = useCallback((message: string) => setNotice(message), []);
   const refreshMe = useCallback(async () => {
     const next = await api<Me>("/me");
     setMe(next);
   }, []);
-  const reloadConfig = useCallback(async () => {
-    try {
-      const data = await api<{ settings: Settings; categories: Category[] }>(
-        "/config",
-      );
-      setSettings(data.settings);
-      setCategories(data.categories);
-      setCatalogError("");
-    } catch (e) {
-      setCatalogError(errorMessage(e, locale));
-    }
-  }, [locale]);
-  useEffect(() => {
+  const reloadConfig = useCallback(() => {
+    configRequest.current?.abort();
     const controller = new AbortController();
-    api<{ settings: Settings; categories: Category[] }>("/config", {
+    configRequest.current = controller;
+    return api<{ settings: Settings; categories: Category[] }>("/config", {
       signal: controller.signal,
     })
       .then((data) => {
+        if (controller.signal.aborted) return;
         setSettings(data.settings);
         setCategories(data.categories);
-        setCatalogError("");
+        setConfigError(null);
       })
       .catch((e) => {
-        if (!controller.signal.aborted)
-          setCatalogError(errorMessage(e, locale));
+        if (!controller.signal.aborted) setConfigError(e);
       });
-    return () => controller.abort();
-  }, [locale]);
+  }, []);
+  useEffect(() => {
+    void reloadConfig();
+    return () => configRequest.current?.abort();
+  }, [reloadConfig]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = locale;
@@ -75,9 +86,6 @@ export function Provider({ children }: { children: ReactNode }) {
     localStorage.setItem("zenith-locale", JSON.stringify(locale));
     localStorage.setItem("zenith-currency", JSON.stringify(currency));
   }, [theme, locale, currency]);
-  useEffect(() => {
-    localStorage.setItem("zenith-cart", JSON.stringify(cart));
-  }, [cart]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 5500);
@@ -93,32 +101,12 @@ export function Provider({ children }: { children: ReactNode }) {
         if (token) {
           const next = await api<Me>("/me");
           if (!live || current !== generation) return;
-          setMe(next);
-          const local = saved<CartItem[]>("zenith-cart", []);
-          const merged = [
-            ...new Set([...next.cart, ...local.map((i) => i.offerId)]),
-          ];
-          const catalog = await api<{ products: PublicProduct[] }>(
-            "/cart/details",
-          );
-          const available = catalog.products.flatMap((p) =>
-            p.offers
-              .filter((o) => merged.includes(o.id))
-              .map((o) => ({
-                offerId: o.id,
-                productId: p.id,
-                slug: p.slug,
-                title: p.title,
-                label: o.label,
-                priceVnd: o.priceVnd,
-                cover: p.cover,
-                rights: o.grantedRights,
-              })),
-          );
-          if (!live || current !== generation) return;
-          setCart(available);
-          await put("/cart", { offerIds: available.map((i) => i.offerId) });
-        } else if (live) setMe(null);
+          await connectCart(next.actor.id, next.cart);
+          if (live && current === generation) setMe(next);
+        } else if (live) {
+          setMe(null);
+          await connectCart(null);
+        }
       } catch (e) {
         if (live && current === generation) toast(errorMessage(e, locale));
       } finally {
@@ -147,15 +135,6 @@ export function Provider({ children }: { children: ReactNode }) {
     // Auth listeners deliberately remain stable; language is read only for initial failures.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  async function syncCart(items: CartItem[]) {
-    setCart(items);
-    if (me)
-      try {
-        await put("/cart", { offerIds: items.map((i) => i.offerId) });
-      } catch (e) {
-        toast(errorMessage(e, locale));
-      }
-  }
   const value: ShopContext = {
     locale,
     setLocale,
@@ -165,11 +144,9 @@ export function Provider({ children }: { children: ReactNode }) {
     setCurrency,
     t: (vi, en) => (locale === "vi" ? vi : en),
     money: (v) =>
-      new Intl.NumberFormat(locale === "vi" ? "vi-VN" : "en-US", {
-        style: "currency",
-        currency,
-        maximumFractionDigits: currency === "VND" ? 0 : 2,
-      }).format(currency === "USD" ? v / (settings?.usdRate ?? 25000) : v),
+      priceFormat.format(
+        currency === "USD" ? v / (settings?.usdRate ?? 25000) : v,
+      ),
     settings,
     categories,
     me,
@@ -178,7 +155,9 @@ export function Provider({ children }: { children: ReactNode }) {
     loginDemo: async (role) => {
       sessionStorage.setItem("zenith-demo-token", role);
       setAccessToken(role);
-      await refreshMe();
+      const next = await api<Me>("/me");
+      await connectCart(next.actor.id, next.cart);
+      setMe(next);
     },
     logout: async (all = false) => {
       if (supabase)
@@ -186,12 +165,12 @@ export function Provider({ children }: { children: ReactNode }) {
       sessionStorage.removeItem("zenith-demo-token");
       setAccessToken(null);
       setMe(null);
-      setCart([]);
+      await connectCart(null);
     },
-    cart,
+    cart: basket.cart,
     cartOpen,
     setCartOpen,
-    addCart: (p, o, buyNow = false) => {
+    addCart: (p, o) => {
       if (
         me?.entitlements.some((e) => e.line.rights.includes(ownershipKey(o)))
       ) {
@@ -202,31 +181,25 @@ export function Provider({ children }: { children: ReactNode }) {
         );
         return;
       }
-      const item: CartItem = {
-        offerId: o.id,
-        productId: p.id,
-        slug: p.slug,
-        title: p.title,
-        label: o.label,
-        priceVnd: o.priceVnd,
-        cover: p.cover,
-        rights: o.grantedRights,
-      };
-      void syncCart(
-        buyNow
-          ? [item]
-          : cart.some((i) => i.offerId === o.id)
-            ? cart
-            : [...cart, item],
-      );
-      if (!buyNow) setCartOpen(true);
+      if (
+        basket.cart.length >= 30 &&
+        !basket.cart.some((i) => i.offerId === o.id)
+      ) {
+        toast(
+          locale === "vi"
+            ? "Giỏ hàng tối đa 30 lựa chọn."
+            : "Your cart can hold 30 options.",
+        );
+        return;
+      }
+      basket.add(cartItem(p, o));
+      setCartOpen(true);
     },
-    removeCart: (id) => {
-      void syncCart(cart.filter((i) => i.offerId !== id));
-    },
-    clearCart: () => {
-      void syncCart([]);
-    },
+    removeCart: basket.remove,
+    consumeCart: basket.consumed,
+    flushCart: basket.flush,
+    retryCart: basket.refresh,
+    cartSyncError: basket.syncError,
     toggleWishlist: async (id) => {
       if (!me) {
         toast(
@@ -244,7 +217,7 @@ export function Provider({ children }: { children: ReactNode }) {
     },
     toast,
     notice,
-    catalogError,
+    catalogError: configError == null ? "" : errorMessage(configError, locale),
     reloadConfig,
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;

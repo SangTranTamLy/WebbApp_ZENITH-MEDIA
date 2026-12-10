@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { ArrowRight, LoaderCircle, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useShop } from "../lib/context";
@@ -69,11 +69,22 @@ export function Modal({
   drawer?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const { t } = useShop();
   useEffect(() => {
     const element = ref.current;
-    if (open && !element?.open) element?.showModal();
-    if (!open && element?.open) element.close();
+    if (!element || !open) return;
+    const previous = document.activeElement;
+    if (!element.open) element.showModal();
+    return () => {
+      if (element.open) element.close();
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        !document.querySelector("dialog[open]")
+      )
+        previous.focus({ preventScroll: true });
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -86,6 +97,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className={drawer ? "drawer" : "modal"}
       onCancel={onClose}
       onClick={(e) => {
@@ -93,7 +105,7 @@ export function Modal({
       }}
     >
       <div className="dialog-head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button
           className="icon-button"
           onClick={onClose}

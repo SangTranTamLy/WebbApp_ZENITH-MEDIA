@@ -1,4 +1,4 @@
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import {
   Link,
   NavLink,
@@ -24,6 +24,8 @@ import { localized } from "@zenith/shared/browser";
 import { useShop } from "../lib/context";
 import { isDemo } from "../lib/supabase";
 import { Modal, Loading } from "./Primitives";
+import { setMetadata } from "../lib/metadata";
+import { Artwork } from "./Artwork";
 
 export function Layout() {
   const shop = useShop();
@@ -49,6 +51,40 @@ export function Layout() {
   const navigate = useNavigate(),
     location = useLocation();
   const mobile = mobileKey === location.key;
+  useEffect(() => {
+    const path = location.pathname;
+    if (path.startsWith("/products/")) return;
+    const key = path.split("/")[1] ?? "";
+    const names: Record<string, [string, string]> = {
+      "": ["Thư viện chuyển động", "Motion library"],
+      shop: ["Khám phá tài nguyên", "Explore assets"],
+      faq: ["Câu hỏi thường gặp", "FAQ"],
+      license: ["Giấy phép", "License"],
+      refund: ["Hoàn tiền", "Refunds"],
+      admin: ["Quản trị", "Admin"],
+      login: ["Đăng nhập", "Sign in"],
+      library: ["Thư viện", "My Library"],
+      orders: ["Đơn hàng", "Orders"],
+      downloads: ["Lịch sử tải", "Downloads"],
+      support: ["Hỗ trợ", "Support"],
+      account: ["Tài khoản", "Account"],
+      checkout: ["Thanh toán", "Checkout"],
+      wishlist: ["Yêu thích", "Wishlist"],
+      notifications: ["Thông báo", "Notifications"],
+    };
+    const title = names[key]?.[locale === "vi" ? 0 : 1] ?? "ZENITH MEDIA";
+    const index = ["", "shop", "license", "refund", "faq"].includes(key);
+    const description = index
+      ? locale === "vi"
+        ? "Video, overlay, After Effects và Bundle từ ZENITH MEDIA."
+        : "Discover videos, overlays, After Effects assets and bundles from ZENITH MEDIA."
+      : "";
+    setMetadata(title + " | ZENITH MEDIA", description, path, index);
+  }, [location.pathname, locale]);
+  const inShop = location.pathname === "/shop";
+  const inBundle =
+    inShop && new URLSearchParams(location.search).get("category") === "bundle";
+  const dropdown = useRef<HTMLDetailsElement>(null);
   const overlap = cart.some((item, i) =>
     cart
       .slice(i + 1)
@@ -59,15 +95,35 @@ export function Layout() {
       ),
   );
   const setMobile = (value: boolean) => setMobileKey(value ? location.key : "");
+  const showSections =
+    location.pathname === "/" && location.hash === "#studio-sections";
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }, [location.pathname]);
+    if (showSections) {
+      document
+        .getElementById("studio-sections")
+        ?.scrollIntoView({ behavior: "instant" });
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [location.pathname, showSections]);
+  useEffect(() => {
+    const menu = dropdown.current;
+    if (!menu) return;
+    menu.open = false;
+    function dismiss(e: PointerEvent) {
+      if (menu?.open && e.target instanceof Node && !menu.contains(e.target))
+        menu.open = false;
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [location.key]);
   const searchForm = (
     <form
       className="header-search"
       onSubmit={(e) => {
         e.preventDefault();
-        navigate(`/shop?q=${encodeURIComponent(search)}`);
+        const q = search.trim();
+        navigate(q ? `/shop?q=${encodeURIComponent(q)}` : "/shop");
         setMobile(false);
       }}
     >
@@ -87,10 +143,13 @@ export function Layout() {
       </a>
       {isDemo && (
         <div className="demo-strip">
-          {t(
-            "BẢN TRẢI NGHIỆM CỤC BỘ · Sản phẩm minh họa, không chuyển tiền thật.",
-            "LOCAL DEMO · Sample products. Do not transfer real money.",
-          )}
+          <strong>{t("Demo cục bộ", "Local demo")}</strong>
+          <span>
+            {t(
+              "Sản phẩm minh họa, không chuyển tiền thật.",
+              "Sample products. Do not transfer real money.",
+            )}
+          </span>
         </div>
       )}
       <header className="header">
@@ -105,8 +164,26 @@ export function Layout() {
             className="desktop-nav"
             aria-label={t("Điều hướng chính", "Main navigation")}
           >
-            <NavLink to="/shop">{t("Khám phá", "Explore")}</NavLink>
-            <details className="nav-dropdown">
+            <Link
+              to="/shop"
+              aria-current={inShop && !inBundle ? "page" : undefined}
+            >
+              {t("Khám phá", "Explore")}
+            </Link>
+            <details
+              ref={dropdown}
+              className="nav-dropdown"
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && e.currentTarget.open) {
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget))
+                  e.currentTarget.open = false;
+              }}
+            >
               <summary>
                 {t("Danh mục", "Categories")}
                 <ChevronDown size={14} />
@@ -128,9 +205,14 @@ export function Layout() {
                 ))}
               </div>
             </details>
-            <NavLink to="/shop?category=bundle">Bundle</NavLink>
+            <Link
+              to="/shop?category=bundle"
+              aria-current={inBundle ? "page" : undefined}
+            >
+              Bundle
+            </Link>
           </nav>
-          {searchForm}
+          {!inShop && searchForm}
           <div className="header-actions">
             <button
               className="icon-button theme-toggle"
@@ -211,10 +293,15 @@ export function Layout() {
       </header>
       <main id="main">
         <Suspense fallback={<Loading />}>
-          <Outlet />
+          <div className="route-surface" key={location.pathname}>
+            <Outlet />
+          </div>
         </Suspense>
       </main>
-      <footer className="footer container">
+      <footer
+        className="footer container"
+        data-home-footer={location.pathname === "/" ? "" : undefined}
+      >
         <div className="footer-top">
           <div>
             <Link to="/" className="footer-brand">
@@ -275,6 +362,20 @@ export function Layout() {
         drawer
       >
         <div className="drawer-body">
+          {shop.cartSyncError && (
+            <p role="alert">
+              {t(
+                "Chưa đồng bộ được giỏ hàng.",
+                "Your cart is waiting to sync.",
+              )}{" "}
+              <button
+                className="text-button"
+                onClick={() => void shop.retryCart().catch(() => {})}
+              >
+                {t("Thử lại", "Retry")}
+              </button>
+            </p>
+          )}
           {!cart.length ? (
             <div className="empty">
               <ShoppingBag size={36} />
@@ -298,7 +399,7 @@ export function Layout() {
             <>
               {cart.map((item) => (
                 <div className="cart-line" key={item.offerId}>
-                  <img src={item.cover} alt="" />
+                  <Artwork src={item.cover} sizes="80px" alt="" />
                   <div>
                     <Link
                       to={`/products/${item.slug}`}

@@ -1,3 +1,5 @@
+import { sql } from "drizzle-orm";
+import { posterWidths } from "@zenith/shared";
 import { randomUUID } from "node:crypto";
 import type { Actor, AssetFile, PreviewJob } from "@zenith/shared";
 import type { Repository } from "../db/repository.js";
@@ -124,6 +126,14 @@ export async function createJob(
     "SOURCE_NOT_READY",
     "Upload file trước khi tạo tác vụ.",
   );
+  if (type === "artwork")
+    requireCondition(
+      file.status === "ready" &&
+        file.purpose !== "attachment" &&
+        /^(image\/(jpeg|webp|png)|video\/)/.test(file.type),
+      "INVALID_PREVIEW_SOURCE",
+      "Chọn ảnh hoặc video đã kiểm tra.",
+    );
   if (type === "preview")
     requireCondition(
       file.status === "ready" && file.type.startsWith("video/"),
@@ -152,26 +162,28 @@ export async function createJob(
 }
 export async function claimJob(repo: Repository, storage: Storage) {
   const job = await repo.transaction(async (tx) => {
-    const candidate = (await tx.list("jobs"))
-      .filter(
-        (j) =>
-          j.status === "queued" ||
-          (j.status === "processing" &&
-            new Date(j.leaseUntil ?? 0) < new Date()),
-      )
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    const [row] = await tx.read<{
+      payload: PreviewJob;
+    }>(sql`select payload from shop.jobs where payload->>'status'='queued'
+      or (payload->>'status'='processing' and (payload->>'leaseUntil')::timestamptz < now()) order by payload->>'createdAt',id limit 1`);
+    const candidate = row?.payload;
     if (!candidate) return null;
     const token = randomUUID();
     return tx.put("jobs", {
       ...candidate,
       status: "processing",
+      startedAt: nowIso(),
+      lastHeartbeatAt: nowIso(),
+      finishedAt: null,
       attempts: candidate.attempts + 1,
       leaseToken: token,
       leaseUntil: new Date(Date.now() + 120_000).toISOString(),
       outputKey:
         candidate.type === "preview"
           ? `previews/${candidate.id}/${token}.mp4`
-          : "",
+          : candidate.type === "artwork"
+            ? `artwork/${candidate.id}/${token}`
+            : "",
       error: null,
     });
   });
@@ -181,6 +193,19 @@ export async function claimJob(repo: Repository, storage: Storage) {
     job,
     file: { id: file.id, name: file.name, type: file.type, size: file.size },
     sourceUrl: await storage.download(file.bucket, file.key),
+    artworkUploads:
+      job.type === "artwork"
+        ? await Promise.all(
+            posterWidths.map(async (width) => ({
+              width,
+              url: await storage.upload(
+                "previews",
+                `${job.outputKey}/${width}.webp`,
+                "image/webp",
+              ),
+            })),
+          )
+        : undefined,
     uploadUrl:
       job.type === "preview"
         ? await storage.upload("previews", job.outputKey, "video/mp4")
@@ -200,6 +225,7 @@ export async function heartbeat(repo: Repository, id: string, token: string) {
     );
     return tx.put("jobs", {
       ...job,
+      lastHeartbeatAt: nowIso(),
       leaseUntil: new Date(Date.now() + 120_000).toISOString(),
     });
   });
@@ -214,6 +240,7 @@ export async function finishJob(
     error?: string;
     zip?: AssetFile["zip"];
     detectedType?: string;
+    renditionHeights?: number[];
   },
 ) {
   const current = await repo.get("jobs", id);
@@ -230,6 +257,28 @@ export async function finishJob(
       "OUTPUT_INVALID",
       "Preview chưa upload hoàn tất.",
     );
+  }
+  let artwork: PreviewJob["artwork"];
+  if (!result.error && current.type === "artwork") {
+    const heights = result.renditionHeights;
+    requireCondition(
+      heights?.length === posterWidths.length,
+      "OUTPUT_INVALID",
+      "Thiếu kích thước ảnh đã tạo.",
+    );
+    const sources = await Promise.all(
+      posterWidths.map(async (width, i) => {
+        const key = `${current.outputKey}/${width}.webp`,
+          head = await storage.head("previews", key);
+        requireCondition(
+          head.size > 0 && head.type === "image/webp",
+          "OUTPUT_INVALID",
+          "Ảnh bìa chưa tải lên hoàn tất.",
+        );
+        return { width, height: heights![i], url: storage.publicUrl(key) };
+      }),
+    );
+    artwork = { src: sources[sources.length - 1].url, sources };
   }
   return repo.transaction(async (tx) => {
     const job = await tx.get("jobs", id);
@@ -257,7 +306,7 @@ export async function finishJob(
       (!result.zip || result.zip.status !== "valid")
     )
       error = "ZIP validation failed";
-    if (job.type !== "preview")
+    if (job.type === "verify" || job.type === "zip")
       await tx.put("files", {
         ...file,
         status: error ? (file.sha256 ? "missing" : "invalid") : "ready",
@@ -267,7 +316,9 @@ export async function finishJob(
     const updated = await tx.put("jobs", {
       ...job,
       status: error ? "failed" : "done",
+      finishedAt: nowIso(),
       error: error ?? null,
+      ...(artwork && !error ? { artwork } : {}),
       outputUrl:
         !error && job.type === "preview"
           ? storage.publicUrl(job.outputKey)
@@ -292,9 +343,14 @@ export async function downloadFile(
   storage: Storage,
   actor: Actor,
   fileId: string,
+  entitlementId?: string,
 ) {
-  const owned = await repo.list("entitlements", "userId", actor.id);
-  const entitlement = owned.find((e) => e.line.fileIds.includes(fileId));
+  const candidates = entitlementId
+    ? await repo.byIds("entitlements", [entitlementId])
+    : await repo.list("entitlements", "userId", actor.id);
+  const entitlement = candidates.find(
+    (e) => e.userId === actor.id && e.line.fileIds.includes(fileId),
+  );
   requireCondition(
     entitlement,
     "NOT_FOUND",

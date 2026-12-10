@@ -4,13 +4,13 @@ import { useShop } from "./context";
 export function useResource<T>(route: string | null) {
   const { locale } = useShop();
   const [version, setVersion] = useState(0);
-  const key = JSON.stringify([route, locale, version]);
+  const key = JSON.stringify([route, version]);
   const [result, setResult] = useState<{
     key: string;
     route: string | null;
     data: T | null;
-    error: string;
-  }>({ key: "", route: null, data: null, error: "" });
+    error: unknown;
+  }>({ key: "", route: null, data: null, error: null });
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     if (!route) return;
@@ -18,7 +18,7 @@ export function useResource<T>(route: string | null) {
     api<T>(route, { signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted)
-          setResult({ key, route, data, error: "" });
+          setResult({ key, route, data, error: null });
       })
       .catch((error) => {
         if (!controller.signal.aborted)
@@ -26,17 +26,20 @@ export function useResource<T>(route: string | null) {
             key,
             route,
             data: null,
-            error: errorMessage(error, locale),
+            error,
           });
       });
     return () => controller.abort();
-  }, [route, key, locale]);
-  const setData = (data: T) => setResult({ key, route, data, error: "" });
+  }, [route, key]);
+  const setData = (data: T) => setResult({ key, route, data, error: null });
   return {
     data: result.route === route ? result.data : null,
     setData,
     loading: !!route && result.key !== key,
-    error: result.key === key ? result.error : "",
+    error:
+      result.key === key && result.error != null
+        ? errorMessage(result.error, locale)
+        : "",
     reload,
   };
 }

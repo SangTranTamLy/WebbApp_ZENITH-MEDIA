@@ -36,6 +36,9 @@ export async function grantPublishedFreeUpdates(
         fileIds.map((id) => repo.get("files", id)),
       );
       if (!available.every((f) => f?.status === "ready")) continue;
+      const content = products.find(
+        (p) => p.id === offer.productId,
+      )!.published!;
       const grant = {
         id: randomUUID(),
         userId,
@@ -46,17 +49,17 @@ export async function grantPublishedFreeUpdates(
         source: "free-update" as const,
         line: {
           ...previous.line,
-          title: products.find((p) => p.id === offer.productId)!.published!
-            .title,
-          kind: products.find((p) => p.id === offer.productId)!.published!.kind,
-          cover: products.find((p) => p.id === offer.productId)!.published!
-            .cover,
+          title: content.title,
+          kind: content.kind,
+          cover: content.cover,
           productId: offer.productId,
           offerId: offer.id,
           label: offer.label,
           release: offer.release,
           quality: offer.quality,
           changelog: offer.changelog,
+          instructions: content.instructions,
+          components: offer.items.map((i) => i.title),
           fileIds,
           rights: rightsFor(offer, offers),
           priceVnd: 0,

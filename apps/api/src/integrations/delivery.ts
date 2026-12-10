@@ -1,19 +1,17 @@
+import { sql } from "drizzle-orm";
+import type { Outbox } from "@zenith/shared";
 import type { Repository } from "../db/repository.js";
 import type { Config } from "../config.js";
 
 export async function dispatchOutbox(repo: Repository, config: Config) {
   const item = await repo.transaction(async (tx) => {
-    const candidate = (await tx.list("outbox"))
-      .filter(
-        (o) =>
-          (o.status === "queued" ||
-            o.status === "failed" ||
-            (o.status === "sending" &&
-              new Date(o.leaseUntil ?? 0) < new Date())) &&
-          new Date(o.nextAt) <= new Date() &&
-          o.attempts < 8,
-      )
-      .sort((a, b) => a.nextAt.localeCompare(b.nextAt))[0];
+    const [row] = await tx.read<{
+      payload: Outbox;
+    }>(sql`select payload from shop.outbox
+      where (payload->>'status' in ('queued','failed') or (payload->>'status'='sending' and (payload->>'leaseUntil')::timestamptz<now()))
+      and (payload->>'nextAt')::timestamptz<=now() and (payload->>'attempts')::int<8
+      order by payload->>'nextAt',id limit 1`);
+    const candidate = row?.payload;
     if (!candidate) return null;
     return tx.put("outbox", {
       ...candidate,
@@ -93,4 +91,11 @@ export async function dispatchOutbox(repo: Repository, config: Config) {
     });
   }
   return true;
+}
+
+export async function dispatchBatch(repo: Repository, config: Config) {
+  const until = Date.now() + 12000;
+  for (let n = 0; n < 6 && Date.now() < until; n++) {
+    if (!(await dispatchOutbox(repo, config))) break;
+  }
 }

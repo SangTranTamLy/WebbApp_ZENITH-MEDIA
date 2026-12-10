@@ -1,6 +1,12 @@
+import { setMetadata } from "../lib/metadata";
 import { bytes } from "../lib/format";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,24 +20,47 @@ import {
 } from "lucide-react";
 import {
   localized,
-  ownershipKey,
+  type CatalogCard,
   type PublicProduct,
-  type Quote,
   type Media,
 } from "@zenith/shared/browser";
 import { useShop } from "../lib/context";
 import { useResource } from "../lib/useResource";
-import { errorMessage, post } from "../lib/api";
+import { useOffer } from "../lib/useOffer";
+import { CompareFrame } from "../components/CompareFrame";
+import { errorMessage } from "../lib/api";
 import { ErrorState, Loading, Modal } from "../components/Primitives";
 import { Preview } from "../components/Preview";
+import { Artwork } from "../components/Artwork";
 import { ProductCard } from "../components/ProductCard";
 
 export function ProductPage() {
   const { slug } = useParams();
   const { data, loading, error, reload } = useResource<{
     product: PublicProduct;
-    related: PublicProduct[];
-  }>(`/products/${slug}`);
+    related: CatalogCard[];
+  }>(`/products/${slug}?related=cards`);
+  const { locale } = useShop();
+  useEffect(() => {
+    const product = data?.product;
+    if (product)
+      setMetadata(
+        localized(product.title, locale) + " | ZENITH MEDIA",
+        localized(product.description, locale).slice(0, 250),
+        "/products/" + product.slug,
+        product.status === "active",
+        product.cover,
+      );
+    else if (error)
+      setMetadata(
+        locale === "vi"
+          ? "Không tìm thấy sản phẩm | ZENITH MEDIA"
+          : "Product unavailable | ZENITH MEDIA",
+        "",
+        "/products/" + encodeURIComponent(slug ?? ""),
+        false,
+      );
+  }, [data, error, locale, slug]);
   if (loading) return <Loading />;
   if (error || !data)
     return (
@@ -52,46 +81,29 @@ function ProductDetail({
   related,
 }: {
   product: PublicProduct;
-  related: PublicProduct[];
+  related: CatalogCard[];
 }) {
   const { t, locale, money, me, addCart, toggleWishlist, toast, settings } =
     useShop();
   const navigate = useNavigate();
-  const [offerId, setOfferId] = useState(p.offers[0]?.id),
-    [mediaIndex, setMediaIndex] = useState(0),
+  const [params] = useSearchParams();
+  const {
+    offer,
+    select: setOfferId,
+    owned,
+    quote,
+    price,
+  } = useOffer(p, params.get("option"));
+  const offerId = offer?.id;
+  const [mediaIndex, setMediaIndex] = useState(0),
     [tab, setTab] = useState("description");
-  const offer = p.offers.find((o) => o.id === offerId) ?? p.offers[0];
   const media = p.media[mediaIndex];
   const [componentPreview, setComponentPreview] = useState<Media | null>(null);
-  const [priceResult, setPriceResult] = useState<{
-    key: string;
-    quote: Quote | null;
-  }>({ key: "", quote: null });
   const introRef = useRef<HTMLDivElement>(null);
   const [showMobileBuy, setShowMobileBuy] = useState(false);
-  const owned = me?.entitlements.some(
-    (e) => offer && e.line.rights.includes(ownershipKey(offer)),
-  );
-  const quoteKey = `${me?.actor.id ?? ""}/${offer?.id ?? ""}/${!!owned}`;
-  const quote = priceResult.key === quoteKey ? priceResult.quote : null;
-  const price = quote?.totalVnd ?? offer?.priceVnd ?? 0;
   const specs = offer?.specs?.length ? offer.specs : p.specs;
   const files = p.files.filter((f) => offer?.includedFileIds.includes(f.id));
   const saved = !!me?.wishlist.includes(p.id);
-  useEffect(() => {
-    if (!me?.actor.id || !offer || owned) return;
-    let live = true;
-    void post<Quote>("/quote", { offerIds: [offer.id], coupon: "" })
-      .then((q) => {
-        if (live) setPriceResult({ key: quoteKey, quote: q });
-      })
-      .catch(() => {
-        if (live) setPriceResult({ key: quoteKey, quote: null });
-      });
-    return () => {
-      live = false;
-    };
-  }, [me?.actor.id, offer, owned, quoteKey]);
   useEffect(() => {
     const target = introRef.current;
     if (!target) return;
@@ -109,8 +121,7 @@ function ProductDetail({
   }, []);
   const buy = () => {
     if (!offer) return;
-    addCart(p, offer, true);
-    navigate("/checkout");
+    navigate(`/checkout?buy=${encodeURIComponent(offer.id)}`);
   };
   const panels = [
     {
@@ -195,7 +206,7 @@ function ProductDetail({
   ];
   return (
     <div className="container product-page">
-      <nav className="breadcrumbs">
+      <nav className="breadcrumbs" aria-label={t("Đường dẫn", "Breadcrumb")}>
         <Link to="/shop">{t("Tài nguyên", "Assets")}</Link>
         <span>/</span>
         <span>{localized(p.title, locale)}</span>
@@ -206,7 +217,9 @@ function ProductDetail({
             <Preview
               key={media?.id}
               url={media?.type === "video" ? media.url : undefined}
-              poster={media?.type === "image" ? media.url : p.cover}
+              poster={
+                media?.type === "image" ? media.url : media?.poster || p.cover
+              }
               label={localized(p.title, locale)}
             />
           </div>
@@ -229,11 +242,18 @@ function ProductDetail({
                   key={m.id}
                   onClick={() => setMediaIndex(i)}
                   aria-label={localized(m.label, locale)}
+                  aria-pressed={mediaIndex === i}
                 >
-                  <img
+                  <Artwork
                     src={m.type === "image" ? m.url : m.poster || p.cover}
+                    sizes="85px"
                     alt=""
                   />
+                  {m.type === "video" && (
+                    <span className="thumb-play">
+                      <Play fill="currentColor" size={12} />
+                    </span>
+                  )}
                 </button>
               ))}
               <button
@@ -291,7 +311,7 @@ function ProductDetail({
               </div>
             </fieldset>
           )}
-          <div className="price-large">
+          <div className="price-large" key={offerId} aria-live="polite">
             {quote && quote.totalVnd < offer.priceVnd && (
               <del>{money(offer.priceVnd)}</del>
             )}
@@ -306,7 +326,10 @@ function ProductDetail({
           )}
           <div className="purchase-actions">
             {owned ? (
-              <Link className="button full" to="/library">
+              <Link
+                className="button full"
+                to={`/library?offer=${encodeURIComponent(offerId)}`}
+              >
                 <Download size={18} />
                 {t("Mở trong Thư viện", "Open in My Library")}
               </Link>
@@ -348,13 +371,18 @@ function ProductDetail({
           </button>
           <p className="license-note">
             <ShieldCheck size={16} />
-            {t(
-              "Sử dụng cá nhân & sản phẩm đầu ra thương mại",
-              "Personal & commercial end products",
-            )}
+            <Link to="/license">
+              {t("Giấy phép sử dụng", "Usage license")}
+              {settings && (
+                <> · {localized(settings.license, locale).split(/[.!?]/)[0]}</>
+              )}
+            </Link>
           </p>
         </aside>
       </div>
+      {p.comparison && (
+        <CompareFrame pair={p.comparison} title={localized(p.title, locale)} />
+      )}
       <section className="product-information">
         <div
           className="desktop-tabs"

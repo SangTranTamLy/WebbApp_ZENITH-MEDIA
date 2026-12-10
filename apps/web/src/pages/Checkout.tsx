@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, LockKeyhole, Trash2 } from "lucide-react";
 import { localized, type Order, type Quote } from "@zenith/shared/browser";
 import { useShop } from "../lib/context";
 import { ApiError, errorMessage, post } from "../lib/api";
-import { Empty, ErrorState, PageHead } from "../components/Primitives";
+import { Empty, ErrorState, PageHead, Loading } from "../components/Primitives";
+import { useResource } from "../lib/useResource";
+import { useActivity } from "../lib/activity";
+import { cartItem } from "../lib/useCart";
+import type { PublicProduct } from "@zenith/shared/browser";
 import { isDemo } from "../lib/supabase";
 
 export function PriceSummary({ quote }: { quote: Quote }) {
@@ -48,9 +52,10 @@ export function Checkout() {
   const {
     t,
     locale,
-    cart,
+    cart: basket,
     removeCart,
-    clearCart,
+    consumeCart,
+    flushCart,
     settings,
     me,
     refreshMe,
@@ -58,6 +63,16 @@ export function Checkout() {
     toast,
   } = useShop();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const single = params.get("buy");
+  const direct = useResource<{ products: PublicProduct[] }>(
+    single ? `/cart/details?offers=${encodeURIComponent(single)}` : null,
+  );
+  const cart = single
+    ? (direct.data?.products.flatMap((p) =>
+        p.offers.filter((o) => o.id === single).map((o) => cartItem(p, o)),
+      ) ?? [])
+    : basket;
   const [coupon, setCoupon] = useState(""),
     [applied, setApplied] = useState(""),
     [accepted, setAccepted] = useState(false),
@@ -70,6 +85,12 @@ export function Checkout() {
     [pendingOrder, setPendingOrder] = useState(""),
     [busy, setBusy] = useState(false);
   const ids = JSON.stringify(cart.map((i) => i.offerId));
+  const kinds = new Set(cart.map((i) => i.kind));
+  useActivity(
+    "checkout",
+    kinds.size === 1 && cart[0]?.kind ? cart[0].kind : "mixed",
+    cart.length ? (single ?? "basket") : null,
+  );
   const quoteKey = JSON.stringify([ids, applied, locale, me?.actor.id]);
   const quoting = cart.length > 0 && response?.key !== quoteKey;
   const quote = response?.key === quoteKey ? response.quote : null;
@@ -107,6 +128,8 @@ export function Checkout() {
         ids: JSON.parse(ids),
         coupon: applied,
         terms: settings.termsVersion,
+        actor: me?.actor.id,
+        quoteVersion: quote.version,
       });
       let saved: { signature: string; key: string } | null = null;
       try {
@@ -120,7 +143,9 @@ export function Checkout() {
         "zenith-checkout",
         JSON.stringify({ signature, key }),
       );
+      await flushCart();
       const order = await post<Order>("/orders", {
+        quoteVersion: quote.version,
         offerIds: JSON.parse(ids),
         coupon: applied,
         acceptedTerms: accepted,
@@ -128,18 +153,32 @@ export function Checkout() {
         idempotencyKey: key,
       });
       navigate(`/orders/${order.id}`);
-      clearCart();
+      consumeCart(order.lines.map((l) => l.offerId));
       // The order is committed. A failed profile refresh must not strand the
       // customer on an empty checkout or imply that payment creation failed.
       void refreshMe().catch((e) => toast(errorMessage(e, locale)));
     } catch (e) {
-      setError(errorMessage(e, locale));
+      if (e instanceof ApiError && e.code === "QUOTE_CHANGED") {
+        const next = (e.details as { quote: Quote }).quote;
+        setResponse({ key: quoteKey, quote: next, error: "" });
+        setAccepted(false);
+        setError(
+          t("Báo giá đã thay đổi", "Your quote changed") +
+            " · " +
+            money(quote.totalVnd) +
+            " → " +
+            money(next.totalVnd),
+        );
+      } else setError(errorMessage(e, locale));
       if (e instanceof ApiError && e.code === "ORDER_PENDING")
         setPendingOrder((e.details as { orderId: string }).orderId);
     } finally {
       setBusy(false);
     }
   }
+  if (single && direct.loading) return <Loading />;
+  if (single && direct.error)
+    return <ErrorState message={direct.error} retry={direct.reload} />;
   if (!cart.length)
     return (
       <div className="container">
@@ -225,7 +264,11 @@ export function Checkout() {
                 <button
                   className="icon-button"
                   aria-label={t("Bỏ sản phẩm", "Remove item")}
-                  onClick={() => removeCart(item.offerId)}
+                  onClick={() =>
+                    single
+                      ? navigate(`/products/${item.slug}`)
+                      : removeCart(item.offerId)
+                  }
                 >
                   <Trash2 size={18} />
                 </button>

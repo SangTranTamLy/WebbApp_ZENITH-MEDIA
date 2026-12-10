@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { migrationNames } from "./migrations.js";
 import { readFile } from "node:fs/promises";
 import { connectPostgres } from "./connect.js";
 
@@ -16,11 +17,7 @@ try {
       "create table if not exists shop.migrations (name text primary key, applied_at timestamptz not null default now())",
     );
     await tx.unsafe("lock table shop.migrations in exclusive mode");
-    for (const name of [
-      "0000_shop.sql",
-      "0001_security.sql",
-      "0002_ownership.sql",
-    ]) {
+    for (const name of migrationNames) {
       if (
         (await tx`select name from shop.migrations where name=${name}`).length
       )

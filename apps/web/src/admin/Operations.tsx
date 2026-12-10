@@ -288,12 +288,32 @@ export function UploadAdmin({
             </thead>
             <tbody>
               {data.jobs.map((j) => (
-                <tr key={j.id}>
+                <tr id={"job-" + j.id} key={j.id}>
                   <td>
                     {data.files.find((f) => f.id === j.fileId)?.name}
                     <small>
                       {j.type} / {j.start}s / {j.duration}s
                     </small>
+                    {j.lastHeartbeatAt && (
+                      <small>
+                        {t("Worker phản hồi", "Worker heartbeat")} ·{" "}
+                        {new Date(j.lastHeartbeatAt).toLocaleString(locale)}
+                      </small>
+                    )}
+                    {j.finishedAt && j.startedAt && (
+                      <small>
+                        {t("Thời gian xử lý", "Processing time")} ·{" "}
+                        {Math.max(
+                          0,
+                          Math.round(
+                            (Date.parse(j.finishedAt) -
+                              Date.parse(j.startedAt)) /
+                              1000,
+                          ),
+                        )}{" "}
+                        s
+                      </small>
+                    )}
                     {j.error && <p className="error-text">{j.error}</p>}
                   </td>
                   <td>
@@ -311,6 +331,11 @@ export function UploadAdmin({
                       >
                         {t("Thử lại", "Retry")}
                       </button>
+                    )}
+                    {j.artwork && (
+                      <a href={j.artwork.src} target="_blank" rel="noreferrer">
+                        {t("Xem ảnh bìa", "View artwork")}
+                      </a>
                     )}
                     {j.outputUrl && (
                       <a href={j.outputUrl} target="_blank" rel="noreferrer">

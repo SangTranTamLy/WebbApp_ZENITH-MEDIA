@@ -53,6 +53,11 @@ for (const [i, original] of originals.entries()) {
       "86",
       path.join(assets, cover),
     ]);
+  for (const size of [160, 480, 800]) {
+    const output = path.join(assets, cover.replace(".webp", `-${size}.webp`));
+    if (!existsSync(output))
+      run(["-i", source, "-vf", `scale=${size}:-2`, "-quality", "78", output]);
+  }
   if (!existsSync(path.join(assets, preview)))
     run([
       "-y",
@@ -87,6 +92,22 @@ writeFileSync(
   path.join(assets, "studio-manifest.json"),
   JSON.stringify(manifest, null, 2) + "\n",
 );
+// Compare an original shot with the same shot composited using the demo overlay.
+const composite = path.join(assets, "studio-prism-applied.webp");
+if (!existsSync(composite))
+  run([
+    "-i",
+    path.join(assets, "studio-cover-2-800.webp"),
+    "-i",
+    path.join(assets, "studio-cover-3-800.webp"),
+    "-filter_complex",
+    "[0:v]scale=800:450,setsar=1[a];[1:v]scale=800:450,setsar=1[b];[a][b]blend=all_mode=screen:all_opacity=0.74",
+    "-frames:v",
+    "1",
+    "-quality",
+    "83",
+    composite,
+  ]);
 // A higher-resolution demo option is a distinct file, not a renamed entitlement.
 if (!existsSync(path.join(assets, "aurora-720.mp4")))
   run([

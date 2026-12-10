@@ -1,17 +1,17 @@
 import { bytes } from "../lib/format";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Download, Grid2X2, List, Search } from "lucide-react";
 import {
   localized,
   type AssetFile,
   type Download as DownloadRecord,
   type Entitlement,
-  type PublicProduct,
+  type CatalogCard,
 } from "@zenith/shared/browser";
 import { useShop } from "../lib/context";
 import { useResource } from "../lib/useResource";
-import { errorMessage, post, put } from "../lib/api";
+import { ApiError, errorMessage, post, put } from "../lib/api";
 import { AccountNav } from "../components/Layout";
 import {
   Empty,
@@ -29,6 +29,11 @@ type LibraryData = {
 };
 export function Library() {
   const { t, locale } = useShop();
+  const [params] = useSearchParams();
+  const chosenOffer = params.get("offer"),
+    chosenOrder = params.get("order");
+  const target = (e: Entitlement) =>
+    e.offerId === chosenOffer || e.orderId === chosenOrder;
   const { data, error, loading, reload } = useResource<LibraryData>("/library");
   const [view, setView] = useState<"grid" | "list">("grid"),
     [query, setQuery] = useState(""),
@@ -97,20 +102,23 @@ export function Library() {
           </button>
         </div>
       </div>
-      {loading ? (
+      {loading && !data ? (
         <Loading />
       ) : error ? (
         <ErrorState message={error} retry={reload} />
       ) : filtered.length ? (
         <div className={`library-items ${view}`}>
-          {filtered.map((group) => (
-            <LibraryItem
-              key={group[0].productId}
-              group={group}
-              data={data!}
-              reload={reload}
-            />
-          ))}
+          {[...filtered]
+            .sort((a, b) => Number(b.some(target)) - Number(a.some(target)))
+            .map((group) => (
+              <LibraryItem
+                key={`${group[0].productId}/${chosenOffer ?? chosenOrder ?? ""}`}
+                suggested={group.find(target)?.offerId}
+                group={group}
+                data={data!}
+                reload={reload}
+              />
+            ))}
         </div>
       ) : (
         <Empty
@@ -130,17 +138,20 @@ function LibraryItem({
   group,
   data,
   reload,
+  suggested,
 }: {
+  suggested?: string;
   group: Entitlement[];
   data: LibraryData;
   reload: () => void;
 }) {
   const { t, locale, me, toast, refreshMe } = useShop();
   const [chosen, setChosen] = useState(
-      me?.account.lastReleases[group[0].productId] ??
+      suggested ??
+        me?.account.lastReleases[group[0].productId] ??
         group[group.length - 1].offerId,
     ),
-    [open, setOpen] = useState(false),
+    [open, setOpen] = useState(!!suggested),
     [busy, setBusy] = useState("");
   const entitlement = group.find((e) => e.offerId === chosen) ?? group[0];
   const line = entitlement.line;
@@ -160,7 +171,9 @@ function LibraryItem({
   async function download(id: string) {
     setBusy(id);
     try {
-      const result = await post<{ url: string }>(`/downloads/${id}`);
+      const result = await post<{ url: string }>(`/downloads/${id}`, {
+        entitlementId: entitlement.id,
+      });
       const a = document.createElement("a");
       a.href = result.url;
       a.rel = "noreferrer";
@@ -174,6 +187,11 @@ function LibraryItem({
       reload();
     } catch (e) {
       toast(errorMessage(e, locale));
+      if (
+        e instanceof ApiError &&
+        ["OBJECT_MISSING", "FILE_UNAVAILABLE"].includes(e.code)
+      )
+        reload();
     } finally {
       setBusy("");
     }
@@ -225,6 +243,24 @@ function LibraryItem({
         </button>
         {open && (
           <div className="library-files">
+            {line.instructions && localized(line.instructions, locale) && (
+              <details>
+                <summary>{t("Hướng dẫn sử dụng", "Getting started")}</summary>
+                <p className="preserve-lines">
+                  {localized(line.instructions, locale)}
+                </p>
+              </details>
+            )}
+            {!!line.components?.length && (
+              <details>
+                <summary>{t("Thành phần Bundle", "Bundle contents")}</summary>
+                <ul>
+                  {line.components.map((name, i) => (
+                    <li key={i}>{localized(name, locale)}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {files.map((f) => (
               <div className="library-file" key={f.id}>
                 <div>
@@ -233,6 +269,14 @@ function LibraryItem({
                     {bytes(f.size)} <Status value={f.status} />
                   </small>
                 </div>
+                {f.status !== "ready" && (
+                  <Link
+                    className="text-link"
+                    to={`/support/new?order=${encodeURIComponent(entitlement.orderId)}&file=${encodeURIComponent(f.name)}`}
+                  >
+                    {t("Báo lỗi file", "Report file issue")}
+                  </Link>
+                )}
                 <button
                   className="icon-button"
                   disabled={!!busy || f.status !== "ready"}
@@ -336,8 +380,10 @@ export function DownloadHistory() {
 export function Wishlist() {
   const { t, me } = useShop();
   const { data, error, loading, reload } = useResource<{
-    products: PublicProduct[];
-  }>("/cart/details");
+    products: CatalogCard[];
+  }>(
+    `/wishlist/details?selection=${encodeURIComponent((me?.wishlist ?? []).join(","))}`,
+  );
   const products = data?.products.filter((p) => me?.wishlist.includes(p.id));
   return (
     <div className="container account-page">

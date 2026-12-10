@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Demo giao diện · ZENITH MEDIA</title>
+  <link rel="icon" href="data:,">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f7f4ed;color:#302720;font:16px/1.5 "Segoe UI",Arial,sans-serif}
+    main,header{max-width:1440px;margin:auto;padding:0 clamp(16px,4vw,58px)}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;height:76px;border-bottom:1px solid #d8cfc2}
+    .brand{display:flex;align-items:center;gap:.65rem;font-weight:800;letter-spacing:.08em}
+    .mark{width:26px;height:23px;background:repeating-linear-gradient(107deg,transparent 0 3px,#312923 3px 7px)}
+    a{color:#613d29;text-underline-offset:.24em}
+    .top,.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    h1{font:500 clamp(32px,4.5vw,60px)/1.12 Georgia,serif;letter-spacing:-.055em;margin:24px 0}
+    .switch{background:#e9e1d4;padding:4px;border-radius:99px;gap:3px}
+    button{color:inherit;font:inherit;cursor:pointer}
+    .switch button{background:transparent;border:0;padding:8px 17px;border-radius:99px;font-weight:600}
+    .switch button[aria-pressed=true]{background:#362b24;color:white}
+    .viewer{display:grid;grid-template-columns:minmax(0,1fr) minmax(205px,295px);gap:clamp(15px,2vw,32px);align-items:start;margin-bottom:32px}
+    .screen{display:grid;place-items:center;overflow:hidden;background:#201c19;border-radius:14px;aspect-ratio:1280/760}
+    video{display:block;width:100%;height:100%;max-height:74vh;object-fit:contain}
+    .screen.mobile{height:min(74vh,850px);aspect-ratio:auto;background:#e9e0d2}
+    .screen.mobile video{width:auto;max-width:100%}
+    .screen.sections:not(.mobile){aspect-ratio:1366/850}
+    .other-tour{display:inline-block;margin-top:20px;font-size:14px}
+    aside h2{margin:0 0 10px;font:500 25px Georgia,serif}
+    ol{list-style:none;padding:0;margin:0;border-top:1px solid #d8cfc2}
+    li{border-bottom:1px solid #d8cfc2}
+    .chapter{display:flex;align-items:baseline;gap:14px;line-height:1.35;width:100%;border:0;padding:13px 6px;text-align:left;background:transparent;font-weight:500}
+    .chapter time{flex:0 0 39px;color:#776759;font:13px ui-monospace,Consolas,monospace}
+    .chapter[aria-current=true]{color:#8d4029;font-weight:700}
+    .chapter:hover{background:#eee6da}
+    :focus-visible{outline:3px solid #955339;outline-offset:2px}
+    @media(max-width:760px){header{height:58px}.top{margin:8px 0 16px}.viewer{grid-template-columns:1fr}h1{margin:15px 0 5px}.screen.mobile{height:min(70vh,730px)}}
+    @media(prefers-reduced-motion:no-preference){.switch button,.chapter{transition:background .18s}}
+  </style>
+</head>
+<body>
+  <header><span class="brand"><i class="mark" aria-hidden="true"></i>ZENITH MEDIA</span><a href="http://127.0.0.1:5176/">Mở shop trên máy này ↗</a></header>
+  <main>
+    <div class="top"><h1>Demo giao diện</h1><div class="switch" role="group" aria-label="Chọn bản quay"><button type="button" data-tour="desktop" aria-pressed="true">Máy tính</button><button type="button" data-tour="mobile" aria-pressed="false">Điện thoại</button></div></div>
+    <div class="viewer">
+      <div class="screen"><video controls playsinline preload="metadata" aria-label="Bản quay giao diện shop"></video></div>
+      <aside><h2>Các phần trong video</h2><ol id="chapters"></ol><a class="other-tour" href="?tour=sections">Xem chuyển động trang chủ ↗</a></aside>
+    </div>
+  </main>
+  <script>
+    const sectionChapters={"desktop":[{"label":"Danh mục và bộ lọc tuyển chọn","time":0},{"label":"Bàn xem thử và dải cảnh của Bundle","time":9.2},{"label":"Phát clip Blue Hour","time":13.6},{"label":"Mới từ Studio","time":16.6},{"label":"Câu hỏi thường gặp và cuối trang","time":21.5}],"mobile":[{"label":"Danh mục và bộ lọc tuyển chọn","time":0},{"label":"Bàn xem thử và dải cảnh của Bundle","time":10},{"label":"Phát clip Blue Hour","time":14.8},{"label":"Mới từ Studio","time":17.8},{"label":"Câu hỏi thường gặp và cuối trang","time":22.1}]};
+    const shopChapters={"desktop":[{"label":"Ống kính và chuyển động theo cuộn","time":0},{"label":"Danh mục, bộ lọc và xem nhanh","time":13.2},{"label":"So sánh hiệu ứng","time":17.1},{"label":"Giỏ hàng và mua riêng một phiên bản","time":20.5},{"label":"Đơn hàng và đối soát thử","time":26.4},{"label":"Quản trị sản phẩm, file và thông báo","time":32.8},{"label":"Thư viện, tải file và hỗ trợ","time":39.3},{"label":"Giao diện tối và danh mục","time":46.1}],"mobile":[{"label":"Trang chủ và điều khiển 3D","time":0},{"label":"Xem nhanh và lọc theo phiên bản","time":8.2},{"label":"Thư viện, đơn hàng và tài khoản","time":20.7},{"label":"Hỗ trợ và thông báo","time":34.4},{"label":"Các màn hình quản trị","time":40.5},{"label":"Chế độ tối","time":67}]};
+    const shopVideos={desktop:["zenith-shop-tour.mp4","trang-chu.jpg"],mobile:["zenith-mobile-tour.mp4","trang-chu-mobile.jpg"]};
+    const player=document.querySelector("video"), screen=document.querySelector(".screen"), list=document.querySelector("#chapters");
+    const lower=new URLSearchParams(location.search).get("tour")==="sections";
+    const tours=lower?sectionChapters:shopChapters;
+    const videos=lower?{desktop:["sections-desktop.mp4","sections-desktop.jpg"],mobile:["sections-mobile.mp4","sections-mobile.jpg"]}:shopVideos;
+    let current="desktop";
+    if(lower){
+      document.title="Chuyển động trang chủ · ZENITH MEDIA";
+      document.querySelector("h1").textContent="Chuyển động trang chủ";
+      document.querySelector("header a").href="http://127.0.0.1:5176/#studio-sections";
+      const other=document.querySelector(".other-tour");other.textContent="Xem demo toàn bộ shop ↗";other.href=location.pathname;
+      screen.classList.add("sections");
+    }
+    player.poster=videos[current][1];player.src=videos[current][0];
+    const format=t=>Math.floor(t/60)+":"+String(Math.floor(t)%60).padStart(2,"0");
+    function highlight(){
+      const index=tours[current].reduce((chosen,c,i)=>c.time<=player.currentTime?i:chosen,0);
+      list.querySelectorAll("button").forEach((b,i)=>b.setAttribute("aria-current",String(i===index)));
+    }
+    function chapters(){
+      list.replaceChildren(...tours[current].map(c=>{
+        const row=document.createElement("li"),button=document.createElement("button"),time=document.createElement("time");
+        button.className="chapter";button.type="button";time.textContent=format(c.time);button.append(time,document.createTextNode(c.label));
+        button.addEventListener("click",()=>{player.currentTime=c.time;player.play().catch(()=>{});});row.append(button);return row;
+      }));highlight();
+    }
+    document.querySelectorAll("[data-tour]").forEach(b=>b.addEventListener("click",()=>{
+      const choice=b.dataset.tour;if(choice===current)return;
+      current=choice;player.pause();player.poster=videos[choice][1];player.src=videos[choice][0];
+      screen.classList.toggle("mobile",choice==="mobile");
+      document.querySelectorAll("[data-tour]").forEach(other=>other.setAttribute("aria-pressed",String(other===b)));
+      chapters();player.play().catch(()=>{});
+    }));
+    player.addEventListener("timeupdate",highlight);chapters();
+  </script>
+</body>
+</html>

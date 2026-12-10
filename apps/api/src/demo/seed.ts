@@ -102,9 +102,28 @@ export async function seedBase(repo: Repository) {
       if (!(await tx.get("categories", c.id))) await tx.put("categories", c);
   });
 }
+const prismComparison = {
+  before: "/demo-media/studio-cover-2-800.webp",
+  after: "/demo-media/studio-prism-applied.webp",
+};
 export async function seedDemo(repo: Repository, storage: DemoStorage) {
   await seedBase(repo);
-  if (await repo.get("products", "aurora")) return;
+  if (await repo.get("products", "aurora")) {
+    const prism = await repo.get("products", "light-leaks");
+    if (
+      prism?.revision === 1 &&
+      prism.published?.cover === "/demo-media/studio-cover-3.webp" &&
+      !prism.published.comparison
+    )
+      await repo.transaction((tx) =>
+        tx.put("products", {
+          ...prism,
+          published: { ...prism.published!, comparison: prismComparison },
+          draft: { ...prism.draft, comparison: prismComparison },
+        }),
+      );
+    return;
+  }
   const assets = new URL("../../../../demo-assets/", import.meta.url);
   const video = await readFile(new URL("preview.mp4", assets));
   const zip = await readFile(new URL("studio-collection.zip", assets));
@@ -305,6 +324,7 @@ export async function seedDemo(repo: Repository, storage: DemoStorage) {
       });
       const content: ProductContent = {
         slug: item.id,
+        ...(item.id === "light-leaks" ? { comparison: prismComparison } : {}),
         title: t(item.title, item.title),
         description: t(...descriptions[item.id]),
         instructions: t(

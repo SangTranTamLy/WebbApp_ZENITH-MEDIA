@@ -1,5 +1,44 @@
 # Rà soát Shop và bản demo Studio
 
+## Bản demo chuyển động · 26/11/2026
+
+Trang chủ dùng một ống kính điện ảnh 3D. Khi cuộn, các vòng ống kính và thấu kính tách ra để lộ tác phẩm đang được giới thiệu. Khách có thể chuyển trực tiếp giữa ba góc xem, tạm dừng hoặc phát video của tác phẩm. Giao diện dùng tông kem, nâu espresso và đồng. Chế độ giảm chuyển động và tiết kiệm dữ liệu mở bằng ảnh tĩnh. [Mẫu chuyển động tham khảo](https://www.pinterest.com/pin/1131740581422759820/) · [Xem hai bản quay theo chương](../output/zenith-motion/index.html)
+
+| Thao tác | Kết quả trên bản demo |
+| --- | --- |
+| Tìm và so sánh | Khách lọc theo giá, độ phân giải và thông tin tương thích AE. Trên điện thoại, bảng lọc báo số kết quả trước khi áp dụng. Aurora 720p xuất hiện ở mức tối đa 180.000 ₫ và biến mất ở 150.000 ₫. Khách có thể xem nhanh tại danh mục và kéo thanh so sánh trước/sau trên Prism. |
+| Chọn và mua | Trên màn hình 390 × 844 px, giá Aurora ở vị trí 442 px và cụm nút mua ở 592 px. Trước khi sửa, hai mốc là 942 px và 1.021 px. Nút mua riêng giữ đúng phiên bản qua đăng nhập, báo lại khi giá thay đổi và bảo toàn món đang có trong giỏ. |
+| Giao và quản trị | Đã đi hết luồng tạo đơn demo, báo chuyển khoản, Admin xác nhận, cấp quyền và tải bản 720p. Quản trị có danh sách phân trang, đơn cần đối soát, tình trạng xử lý media và báo cáo hành vi theo thiết bị, loại hàng, nguồn vào. |
+| Media và phục hồi | Worker FFmpeg tạo được ảnh 160 × 90, 480 × 270, 800 × 450 và 1.280 × 720. Khôi phục bản sao PGlite cùng file sang thư mục cách ly, đối chiếu một đơn đã trả, một quyền tải và checksum. Link cấp sau khi khôi phục trả đúng `aurora-720.mp4` (118.773 byte). |
+| Kiểm thử | Typecheck, build và lint đạt. Đã chạy thành công 51 test API, 2 test worker và 14 kịch bản Playwright. Hai kịch bản đọc trực tiếp hình đã vẽ trên màn hình 390 và 1.280 px để phát hiện khung trắng hoặc vòng kính sót lại trên ảnh. Kiểm tra thêm 28 lượt mở trang ở mỗi trình duyệt Chromium desktop và WebKit mobile, gồm cả tài khoản và quản trị. Cloudflare Workers đã qua typecheck và đóng gói dry-run. |
+
+**Chuyển từ ống kính sang khung phim.** Ống kính rời khỏi mép trái và khung phim đi vào từ mép phải. Kích thước ảnh cuối cùng tính theo vùng hiển thị thực tế và dành chỗ cho nút điều khiển. Chỉ mở khung khi ảnh đã sẵn sàng. Đã đối chiếu hình chiếu của hai vật thể ở 1.818 mẫu, gồm sáu kích thước viewport và ba góc nghiêng. Trong các mẫu có cả hai vật thể trên màn hình, hộp bao hình chiếu tách nhau ít nhất 212 px. [Khung phim trên máy tính](../output/zenith-motion/khung-phim.jpg) · [Khung phim trên điện thoại](../output/zenith-motion/khung-phim-mobile.jpg)
+
+**Hiệu năng trang chủ.** Ba lượt tải mới của bản build bàn giao cho LCP lần lượt 2.424, 2.400 và 2.304 ms, trung vị 2.400 ms. Mốc trước khi thêm 3D là 2.496 ms trên cùng cấu hình. CLS dao động từ 0,00016 đến 0,00026. Chromium chạy ở 390 × 844 px, DPR 2, CPU chậm 4×, độ trễ 90 ms và tải xuống 200 kB/s. Three.js tải sau khi ảnh đầu trang sẵn sàng. Cả ba lượt đều tải ảnh Violet 800 px (59.558 byte) đúng một lần. Khung phim dùng lại ảnh này nên trình duyệt tránh được một lượt tải bản gốc 168.886 byte.
+
+**Truy vấn danh mục và quản trị.** Chạy Express và PGlite qua loopback với dữ liệu thử riêng. Mỗi kích cỡ kho được làm nóng ba lượt rồi đo 12 lượt lấy cùng trang sáu sản phẩm. Với 6, 1.000 và 10.000 sản phẩm, trung vị lần lượt là 10,3, 7,2 và 11,5 ms. Trang 10.000 sản phẩm trả 3.918 byte với năm câu lệnh SQL. Chi tiết Aurora cùng các thẻ liên quan dùng tám câu lệnh. Trên 10.000 đơn mô phỏng, màn hình tổng quan mất 28,9 ms và trang đầu danh sách đơn mất 7,0 ms (trung vị). Kế hoạch thực thi dùng chỉ mục `catalog_browse`, `product_slug` và `order_created` khi lấy trang, tra slug và phân trang đơn.
+
+Hai lượt thử đồng thời đều dùng 20 phiên trong 5 phút, cách 1,1 giây giữa hai lần đọc. Mỗi phiên luân phiên danh mục và chi tiết Aurora trên bộ 10.000 sản phẩm. Trên máy đang chạy thêm tác vụ kiểm thử và ghi hình, 4.587 lượt đọc đều thành công, p95 danh mục là 644,5 ms và chi tiết là 713,2 ms. Đo lại sau khi dừng ghi hình, cả 5.215 lượt đọc đều thành công. P95 danh mục là 71,1 ms (2.607 lượt) và chi tiết là 71,4 ms (2.608 lượt). Năng lực phục vụ khách thật cần được đo trên cấu hình PostgreSQL và mạng của shop.
+
+**Phạm vi nghiệm thu.** Tất cả giao dịch và email trong video dùng môi trường demo. Việc bán thật còn phụ thuộc bộ preset AE được mở thử bằng After Effects, quyền sử dụng và chính sách đã duyệt, tài khoản Supabase/R2/email, đối soát MB, một điện thoại thật và phục hồi dữ liệu trên hạ tầng triển khai. [Kế hoạch và tiêu chí mở bán](KE_HOACH_NANG_CAP_SHOP.md)
+
+## Mốc giao diện trước khi thêm ống kính 3D · 26/11/2026
+
+Trang chủ mở bằng tác phẩm Admin chọn. Khách có thể chuyển ảnh mẫu, phát video hoặc mở trang chi tiết của tác phẩm đang xem. Trang Khám phá có danh mục cha/con, tìm kiếm theo nhiều từ (hỗ trợ tiếng Việt không dấu), sắp xếp theo giá và xóa bộ lọc. Trên điện thoại, bảng danh mục thu gọn để dành chỗ cho sản phẩm.
+
+| Chỉ số trên cùng sáu sản phẩm demo | Trước | Sau |
+| --- | ---: | ---: |
+| Dữ liệu JSON cho trang chủ | 18.172 byte | 3.960 byte |
+| Dữ liệu JSON cho danh mục | 18.555 byte | 3.739 byte |
+| Ảnh chính trên màn hình 390 px, mật độ điểm ảnh 2× | 168.886 byte | 59.558 byte |
+| Thời điểm hiển thị nội dung lớn nhất (LCP) trên trang chủ | 2.680 ms | 2.496 ms |
+
+Trang chủ và danh mục yêu cầu `view=cards`. API trả các trường để hiển thị thẻ và bỏ lượt đọc bảng file. Trình duyệt chọn kích thước WebP phù hợp với vị trí hiển thị. Khi đổi ngôn ngữ, giao diện dùng bản dịch đã tải. Chế độ tiết kiệm dữ liệu ưu tiên ảnh tĩnh, khách vẫn có thể bấm xem video.
+
+Phép đo LCP lấy trung vị của ba lượt tải mới cho mỗi bản build demo, so với mã nguồn `a36e882`. Chromium chạy cục bộ ở 390 × 844 px, CPU chậm 4×, độ trễ 90 ms và tốc độ tải xuống 200 kB/s. Đã kiểm tra giao diện trang chủ, danh mục và chi tiết ở năm cấu hình từ 320 đến 1440 px, gồm tiếng Việt, tiếng Anh, giao diện sáng và tối. Ảnh chụp và số đo nằm trong `.local/design-qa/`.
+
+## Rà soát ngày 10–11/11/2026
+
 Ngày 2026-11-10. Đối chiếu toàn bộ mục 0–24 của [Plan_Shop.md](Plan_Shop.md), cùng quyết định mới nhất của chủ dự án: tiếp tục Shop, không làm Portfolio. Plan là đặc tả sản phẩm; không tự cấp quyền xóa dữ liệu, push hoặc deploy.
 
 Cập nhật 2026-11-11: chủ dự án yêu cầu gỡ Supabase cũ và sẽ cung cấp project mới. Đã gỡ kết nối cũ trong web/API và bản lưu cục bộ, để trống cấu hình mới; project cũ trên nhà cung cấp giữ nguyên. Các kết quả kiểm thử giao diện trong báo cáo là của lượt 10/11; hướng setup hiện tại xem [OPERATIONS.md](OPERATIONS.md).

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import type { Actor } from "@zenith/shared";
+import type { Actor, CatalogCard } from "@zenith/shared";
 import { connectLocal } from "../src/db/local.js";
 import { DemoStorage } from "../src/demo/storage.js";
 import { seedDemo } from "../src/demo/seed.js";
@@ -33,7 +33,11 @@ test("plan audit: public variants, bundle previews, related ordering and preview
   await seedDemo(repo, storage);
   const server = createApp(
     repo,
-    loadConfig({ SHOP_DEMO: "true" }),
+    loadConfig({
+      SHOP_DEMO: "true",
+      SHOP_MB_ACCOUNT: "DEMO",
+      SHOP_MB_NAME: "LOCAL",
+    }),
     storage,
   ).listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -62,6 +66,74 @@ test("plan audit: public variants, bundle previews, related ordering and preview
         assert(
           config.categories.some((c: { id: string }) => c.id === "flowframes"),
         );
+      },
+    );
+    await t.test(
+      "the card view preserves offer identity, hero media and catalog order without file details",
+      async () => {
+        const home = await (
+          await fetch(`${origin}/api/storefront?view=cards`)
+        ).json();
+        const hero = (home.products as CatalogCard[]).find(
+          (p) => p.id === home.heroProductId,
+        )!;
+        assert(hero.media.some((m) => m.id === home.heroMediaId));
+        assert(!("settings" in home) && !("files" in hero));
+        const page = await (
+          await fetch(
+            `${origin}/api/catalog?view=cards&category=video&sort=price-asc&limit=2&offset=1`,
+          )
+        ).json();
+        const legacy = await (
+          await fetch(
+            `${origin}/api/catalog?category=video&sort=price-asc&limit=2&offset=1`,
+          )
+        ).json();
+        assert.equal(page.total, legacy.total);
+        assert.deepEqual(
+          page.products.map((p: CatalogCard) => p.id),
+          legacy.products.map((p: CatalogCard) => p.id),
+        );
+        const options = (p: CatalogCard) =>
+          p.offers.map(({ productId, release, quality, priceVnd }) => [
+            productId,
+            release,
+            quality,
+            priceVnd,
+          ]);
+        assert.deepEqual(
+          page.products.map(options),
+          legacy.products.map(options),
+        );
+        assert(
+          !("categories" in page) &&
+            !("includedFileIds" in page.products[0].offers[0]),
+        );
+        assert("files" in legacy.products[0] && "settings" in legacy);
+      },
+    );
+    await t.test(
+      "search matches Vietnamese category names without accents and keywords in any order",
+      async () => {
+        const category = (await repo.get("categories", "flowframes"))!;
+        await repo.transaction((tx) =>
+          tx.put("categories", {
+            ...category,
+            name: { vi: "Chuyển động", en: "Flowframes" },
+          }),
+        );
+        try {
+          const q = encodeURIComponent(" DONG   aurora ");
+          const result = await (
+            await fetch(`${origin}/api/catalog?view=cards&q=${q}`)
+          ).json();
+          assert.deepEqual(
+            result.products.map((p: CatalogCard) => p.id),
+            ["aurora"],
+          );
+        } finally {
+          await repo.transaction((tx) => tx.put("categories", category));
+        }
       },
     );
     await t.test(
@@ -105,6 +177,132 @@ test("plan audit: public variants, bundle previews, related ordering and preview
         );
         assert(bundle.includedFileIds.includes("demo-blue-clip"));
         assert.equal(bundle.components[2].slug, null);
+      },
+    );
+    await t.test(
+      "catalog price and quality must match the same option",
+      async () => {
+        const read = async (params: string) =>
+          (await fetch(origin + "/api/catalog?view=cards&" + params)).json();
+        const eligible = await read("quality=720p");
+        assert.deepEqual(
+          eligible.products.map((p: CatalogCard) => p.id),
+          ["aurora"],
+        );
+        assert.deepEqual(
+          eligible.products[0].offers.map((o: { id: string }) => o.id),
+          ["aurora-720"],
+        );
+        assert.equal((await read("quality=720p&max=120000")).total, 0);
+        const meta = await (
+          await fetch(origin + "/api/sharing?path=/products/aurora")
+        ).json();
+        assert.match(meta.title, /Aurora/);
+        assert.match(meta.image, /^http/);
+        assert.equal(
+          (await fetch(origin + "/api/sharing?path=/products/absent")).status,
+          404,
+        );
+        assert.match(
+          await (await fetch(origin + "/api/sitemap.xml")).text(),
+          /products\/aurora/,
+        );
+      },
+    );
+    await t.test(
+      "buy now preserves other cart items, rejects stale pricing and survives retries",
+      async () => {
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: "Bearer demo-other",
+        };
+        const send = (path: string, method: string, body: unknown) =>
+          fetch(origin + "/api/" + path, {
+            method,
+            headers,
+            body: JSON.stringify(body),
+          });
+        await send("cart", "PATCH", {
+          add: ["aurora-standard", "blue-hour-standard"],
+        });
+        const input = { offerIds: ["blue-hour-standard"], coupon: "" };
+        const quote = await (await send("quote", "POST", input)).json();
+        const options = {
+          ...input,
+          termsVersion: (await repo.get("settings", "store"))!.termsVersion,
+          acceptedTerms: true,
+          idempotencyKey: crypto.randomUUID(),
+        };
+        const invalid = await send("orders", "POST", {
+          ...options,
+          quoteVersion: "a".repeat(64),
+        });
+        assert.equal(invalid.status, 409);
+        assert.equal((await invalid.json()).error.code, "QUOTE_CHANGED");
+        assert.equal(
+          (await repo.get("carts", "demo-other"))!.offerIds.length,
+          2,
+        );
+        const accepted = { ...options, quoteVersion: quote.version };
+        const first = await (await send("orders", "POST", accepted)).json();
+        assert.match(first.id, /^ZM/);
+        assert.equal(
+          (await (await send("orders", "POST", accepted)).json()).id,
+          first.id,
+        );
+        assert.deepEqual((await repo.get("carts", "demo-other"))!.offerIds, [
+          "aurora-standard",
+        ]);
+      },
+    );
+    await t.test(
+      "aggregate activity and admin workspace retain section and device boundaries",
+      async () => {
+        const activity = {
+          event: "view",
+          kind: "video",
+          device: "mobile",
+          source: "direct",
+        };
+        const send = (value: unknown) =>
+          fetch(origin + "/api/activity", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(value),
+          });
+        assert.equal((await send(activity)).status, 204);
+        assert.equal(
+          (await send({ ...activity, email: "demo@example.test" })).status,
+          400,
+        );
+        const url = origin + "/api/admin/workspace?section=overview";
+        assert.equal(
+          (
+            await fetch(url, {
+              headers: { Authorization: "Bearer demo-other" },
+            })
+          ).status,
+          403,
+        );
+        const admin = { headers: { Authorization: "Bearer demo-admin" } };
+        const report = await (
+          await fetch(url + "&device=mobile", admin)
+        ).json();
+        assert.equal(report.metrics.activity.view, 1);
+        assert.deepEqual(report.accounts, []);
+        assert.equal(
+          (await (await fetch(url + "&device=desktop", admin)).json()).metrics
+            .activity.view,
+          undefined,
+        );
+        const detail = await (
+          await fetch(
+            origin + "/api/admin/workspace?section=orders&page=1",
+            admin,
+          )
+        ).json();
+        assert.equal(detail.pagination.total, 1);
+        assert.deepEqual(detail.files, []);
       },
     );
     await t.test(

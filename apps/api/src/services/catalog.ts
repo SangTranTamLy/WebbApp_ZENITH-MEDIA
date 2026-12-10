@@ -2,6 +2,8 @@ import { grantPublishedFreeUpdates } from "./entitlements.js";
 import {
   ownershipKey,
   type Actor,
+  type CatalogCard,
+  type Category,
   type Offer,
   type Product,
   type ProductContent,
@@ -13,47 +15,125 @@ import { filesFor, rightsFor } from "../domain/pricing.js";
 import { categoryIsVisible } from "../domain/categories.js";
 import { audit, bilingual, enqueue, notify, nowIso } from "./events.js";
 
+interface CatalogOptions {
+  cards: boolean;
+  productIds?: string[];
+  categories?: Category[];
+  heroMediaId?: string | null;
+}
+export function publicCatalog(
+  repo: Repository,
+  options?: CatalogOptions & { cards: false },
+): Promise<PublicProduct[]>;
+export function publicCatalog(
+  repo: Repository,
+  options: CatalogOptions,
+): Promise<CatalogCard[]>;
 export async function publicCatalog(
   repo: Repository,
-): Promise<PublicProduct[]> {
-  const [products, offers, files, categories] = await Promise.all([
-    repo.list("products"),
-    repo.list("offers"),
-    repo.list("files"),
-    repo.list("categories"),
+  options?: CatalogOptions,
+): Promise<CatalogCard[]> {
+  const [products, categories] = await Promise.all([
+    options?.productIds
+      ? repo.byIds("products", options.productIds)
+      : repo.list("products"),
+    options?.categories ?? repo.list("categories"),
   ]);
-  return products
-    .filter(
-      (p) =>
-        p.published &&
-        ["active", "retired"].includes(p.status) &&
-        categoryIsVisible(p.published!.categoryId, categories),
-    )
-    .map((p) => {
-      const selected = p
-        .published!.offerIds.map((id) => offers.find((o) => o.id === id))
-        .filter((o): o is Offer => !!o);
-      const ids = new Set(selected.flatMap((o) => filesFor(o, offers)));
-      // Never expose object keys, checksums or private storage locations in catalog responses.
+  const visibleCategories = new Set(
+    categories
+      .filter((c) => categoryIsVisible(c.id, categories))
+      .map((c) => c.id),
+  );
+  const isPublic = (p: Product) =>
+    p.published &&
+    (p.status === "active" || p.status === "retired") &&
+    visibleCategories.has(p.published.categoryId);
+  const publicRows = new Map(products.filter(isPublic).map((p) => [p.id, p]));
+  const visible = options?.productIds
+    ? options.productIds.flatMap((id) => publicRows.get(id) ?? [])
+    : [...publicRows.values()];
+  const own = await repo.byIds(
+    "offers",
+    visible.flatMap((p) => p.published!.offerIds),
+  );
+  const members = options?.cards
+    ? []
+    : await repo.byIds(
+        "offers",
+        own.flatMap((o) =>
+          o.items.flatMap((i) => (i.offerId ? [i.offerId] : [])),
+        ),
+      );
+  const offers = [...own, ...members];
+  const offersById = new Map(offers.map((o) => [o.id, o]));
+  const [files, memberProducts] = await Promise.all([
+    options?.cards
+      ? []
+      : repo.byIds(
+          "files",
+          own.flatMap((o) => filesFor(o, offers)),
+        ),
+    repo.byIds(
+      "products",
+      members.map((o) => o.productId).filter((id) => !publicRows.has(id)),
+    ),
+  ]);
+  const visibleById = new Map([
+    ...publicRows,
+    ...memberProducts.filter(isPublic).map((p) => [p.id, p] as const),
+  ]);
+  return visible.map((p) => {
+    const content = p.published!;
+    const selected = content.offerIds
+      .map((id) => offersById.get(id))
+      .filter((o): o is Offer => !!o);
+    const identity = { id: p.id, status: p.status, publishedAt: p.publishedAt };
+    if (options?.cards) {
+      const video = content.media.find((m) => m.type === "video");
       return {
-        ...p.published!,
-        mainPreviewJobId: null,
-        id: p.id,
-        status: p.status,
-        publishedAt: p.publishedAt,
-        offers: selected.map((offer) => ({
+        ...identity,
+        slug: content.slug,
+        title: content.title,
+        kind: content.kind,
+        categoryId: content.categoryId,
+        tags: content.tags,
+        priority: content.priority,
+        cover: content.cover,
+        coverArt: content.coverArt,
+        media: content.media.filter(
+          (m, i) => i === 0 || m === video || m.id === options.heroMediaId,
+        ),
+        offers: selected.map(
+          ({ id, productId, quality, release, priceVnd, items }) => ({
+            id,
+            productId,
+            quality,
+            release,
+            priceVnd,
+            components: items.slice(0, 3).map(({ title }) => ({ title })),
+          }),
+        ),
+      };
+    }
+    const ids = new Set<string>();
+    // Never expose object keys, checksums or private storage locations in catalog responses.
+    return {
+      ...content,
+      ...identity,
+      mainPreviewJobId: null,
+      offers: selected.map((offer) => {
+        const includedFileIds = filesFor(offer, offers);
+        includedFileIds.forEach((id) => ids.add(id));
+        return {
           ...offer,
-          includedFileIds: filesFor(offer, offers),
+          includedFileIds,
           grantedRights: rightsFor(offer, offers),
           components: offer.items.map((item) => {
-            const member = offers.find((o) => o.id === item.offerId);
-            const parent =
-              member && products.find((p) => p.id === member.productId);
-            const visible =
-              parent?.published &&
-              ["active", "retired"].includes(parent.status) &&
-              categoryIsVisible(parent.published.categoryId, categories);
-            const content = visible ? parent.published! : null;
+            const member = item.offerId
+              ? offersById.get(item.offerId)
+              : undefined;
+            const content =
+              member && visibleById.get(member.productId)?.published;
             return {
               title: item.title,
               offerId: item.offerId,
@@ -65,12 +145,13 @@ export async function publicCatalog(
                 null,
             };
           }),
-        })),
-        files: files
-          .filter((f) => ids.has(f.id))
-          .map(({ id, name, size, type }) => ({ id, name, size, type })),
-      };
-    });
+        };
+      }),
+      files: files
+        .filter((f) => ids.has(f.id))
+        .map(({ id, name, size, type }) => ({ id, name, size, type })),
+    } satisfies PublicProduct;
+  });
 }
 export async function saveDraft(
   repo: Repository,

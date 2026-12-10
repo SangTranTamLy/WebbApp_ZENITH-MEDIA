@@ -1,6 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
   pgSchema,
+  date,
+  integer,
+  primaryKey,
   text,
   jsonb,
   index,
@@ -21,6 +24,20 @@ export const products = shop.table(
   {
     id: text().primaryKey(),
     payload: jsonb().$type<Tables["products"]>().notNull(),
+    catalogStatus: text("catalog_status").generatedAlwaysAs(
+      sql`payload->>'status'`,
+    ),
+    catalogCategory: text("catalog_category").generatedAlwaysAs(
+      sql`payload->'published'->>'categoryId'`,
+    ),
+    catalogRank: integer("catalog_rank").generatedAlwaysAs(
+      sql`(payload->'published'->>'priority')::integer`,
+    ),
+    catalogTags: text("catalog_tags")
+      .array()
+      .generatedAlwaysAs(
+        sql`shop.catalog_tag_array(payload->'published'->'tags')`,
+      ),
   },
   (t) => [
     uniqueIndex("product_slug").on(sql`(${t.payload}->'published'->>'slug')`),
@@ -199,3 +216,18 @@ export const settings = shop.table("settings", {
   payload: jsonb().$type<Tables["settings"]>().notNull(),
 });
 export const guard = shop.table("guard", { id: text().primaryKey() });
+
+export const storeActivity = shop.table(
+  "store_activity",
+  {
+    day: date().defaultNow().notNull(),
+    event: text().notNull(),
+    device: text().notNull(),
+    kind: text().notNull(),
+    source: text().notNull(),
+    visits: integer().default(1).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.day, t.event, t.device, t.kind, t.source] }),
+  ],
+);

@@ -71,7 +71,7 @@ export class DemoStorage implements Storage {
     await unlink(`${this.resolve(bucket, key)}.mime`).catch(() => {});
   }
   publicUrl(key: string) {
-    return `${this.origin}/demo-previews/${key}`;
+    return `/demo-previews/${key}`;
   }
   async seed(key: string, source: Buffer, type: string) {
     const target = this.resolve("products", key);

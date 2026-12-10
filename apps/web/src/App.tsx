@@ -2,8 +2,20 @@ import { Suspense, lazy } from "react";
 import { Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Loading } from "./components/Primitives";
-import { Home, Shop } from "./pages/Storefront";
-import { AuthCallback, AuthPage, RequireAuth, Account } from "./pages/Auth";
+import { Home } from "./pages/Home";
+import { RequireAuth } from "./components/RequireAuth";
+const Shop = lazy(() =>
+  import("./pages/Storefront").then((m) => ({ default: m.Shop })),
+);
+const AuthPage = lazy(() =>
+  import("./pages/Auth").then((m) => ({ default: m.AuthPage })),
+);
+const AuthCallback = lazy(() =>
+  import("./pages/Auth").then((m) => ({ default: m.AuthCallback })),
+);
+const Account = lazy(() =>
+  import("./pages/Auth").then((m) => ({ default: m.Account })),
+);
 const Product = lazy(() =>
   import("./pages/Product").then((m) => ({ default: m.ProductPage })),
 );

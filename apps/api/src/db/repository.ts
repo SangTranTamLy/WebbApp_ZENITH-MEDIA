@@ -15,6 +15,22 @@ export class Repository {
     private db: Database,
     private insideTransaction = false,
   ) {}
+  async read<T>(query: SQL): Promise<T[]> {
+    return rows<T>(await this.db.execute(query));
+  }
+  async byIds<K extends TableName>(
+    table: K,
+    ids: string[],
+  ): Promise<Tables[K][]> {
+    if (!ids.length) return [];
+    const result = await this.read<{ payload: Tables[K] }>(
+      sql`select payload from shop.${sql.identifier(table)} where id in (${sql.join(
+        [...new Set(ids)].map((id) => sql`${id}`),
+        sql`, `,
+      )}) order by id`,
+    );
+    return result.map((row) => row.payload);
+  }
   async get<K extends TableName>(
     table: K,
     id: string,

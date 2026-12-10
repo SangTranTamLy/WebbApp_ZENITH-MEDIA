@@ -78,7 +78,14 @@ export function NewTicket() {
   const [params] = useSearchParams();
   const { data: orders } = useResource<Order[]>("/orders");
   const [orderId, setOrderId] = useState(params.get("order") ?? ""),
-    [subject, setSubject] = useState(""),
+    [subject, setSubject] = useState(
+      params.get("file")
+        ? (t("Hỗ trợ file", "File support") + " · " + params.get("file")).slice(
+            0,
+            180,
+          )
+        : "",
+    ),
     [body, setBody] = useState(""),
     [fileIds, setFileIds] = useState<string[]>([]),
     [busy, setBusy] = useState(false),

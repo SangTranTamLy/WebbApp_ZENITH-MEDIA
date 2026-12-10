@@ -149,3 +149,47 @@ export async function renderPreview(
   );
   return { output, source: video };
 }
+
+export async function renderPoster(
+  input: string,
+  directory: string,
+  width: number,
+  start: number,
+) {
+  const ffmpeg = process.env.FFMPEG_PATH || ffmpegBinary;
+  if (!ffmpeg) throw new Error("FFmpeg executable unavailable");
+  const output = path.join(directory, `cover-${width}.webp`);
+  await run(ffmpeg, [
+    "-y",
+    "-v",
+    "error",
+    ...(start ? ["-ss", String(start)] : []),
+    "-i",
+    input,
+    "-frames:v",
+    "1",
+    "-vf",
+    `scale=${width}:-2`,
+    "-quality",
+    "81",
+    output,
+  ]);
+  const height = Number(
+    (
+      await run(process.env.FFPROBE_PATH || ffprobeBinary.path, [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=height",
+        "-of",
+        "csv=p=0",
+        output,
+      ])
+    ).trim(),
+  );
+  if (!Number.isInteger(height) || height <= 0)
+    throw new Error("Invalid poster dimensions");
+  return { output, height };
+}
